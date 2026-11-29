@@ -12,7 +12,7 @@ import { PlanningExecutionError } from "../domain/planning-error.js";
 import { buildPlannerPrompt } from "../prompts/planner.js";
 
 import {
-  plannerSchema,
+  plannerResponseSchema,
   plannerOutputSchema,
 } from "../schemas/planner.js";
 
@@ -79,7 +79,7 @@ export class CodexPlanner implements Planner {
         throw new Error("Planner did not complete");
       }
 
-      const plan = plannerSchema.parse(
+      const { plan } = plannerResponseSchema.parse(
         JSON.parse(finalResponse)
       );
 

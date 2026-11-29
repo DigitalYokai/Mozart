@@ -88,6 +88,27 @@ test("developer and reviewer retries count independently, including missing usag
   assert.equal(m.aggregateKnownUsage.inputTokens, 30);
 });
 
+test("verification defect retry counts developer, checks, and only the eventual review", async () => {
+  let calls = 0;
+  const mozart = setup({ verifier: { async verify() {
+    return calls++ === 0 ? [evidence("test_failure"), evidence("passed")] : [evidence("passed"), evidence("passed")];
+  } } });
+  const result = await mozart.run(request);
+  assert.equal(result.status, "executed");
+  if (result.status === "executed") assert.equal(result.execution.status, "completed");
+  const m = result.metrics;
+  assert.equal(m.planner.totalAttempts, 1);
+  assert.equal(m.developer.totalAttempts, 2);
+  assert.equal(m.reviewer.totalAttempts, 1);
+  assert.equal(m.totalAttempts, 3);
+  assert.equal(m.verifier.invocations, 2);
+  assert.equal(m.verifier.commandsExecuted, 4);
+  assert.equal(m.verifier.failedChecks, 1);
+  assert.equal(m.verifier.successfulChecks, 3);
+  assert.deepEqual(m.aggregateKnownUsage, { inputTokens: 40, cachedInputTokens: 12, outputTokens: 16 });
+  assert.equal(m.cumulativeComponentDurationMs, 80 + m.verifier.totalDurationMs);
+});
+
 test("verification outcomes, absent commands, and invocation errors are measured", async () => {
   const statuses = ["passed", "test_failure", "infrastructure_failure", "timeout", "inconclusive", "unauthorized"] as const;
   const mozart = setup({ verifier: { async verify() { return statuses.map(status => evidence(status, status !== "unauthorized")); } } });

@@ -45,6 +45,6 @@ RESTRICTIONS:
 - Do not implement any code.
 - Do not modify repository files.
 - Do not assign runtime state or retry limits.
-- Return only the structured execution plan.
+- Return an object with a single "plan" property containing the structured execution plan.
 `.trim();
 }

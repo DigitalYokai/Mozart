@@ -54,12 +54,61 @@ test("successful verification is given to the reviewer and allows approval", asy
   assert.equal(s.releases(), 1);
 });
 
-test("confirmed test failure forces a developer retry even if reviewer approves", async () => {
+test("confirmed test failure retries without review until verification passes", async () => {
   const s = setup(["test_failure", "passed"]); const t = task();
   assert.equal((await s.orchestrator.execute(t)).success, true);
   assert.equal(s.executions(), 2);
-  assert.equal(s.requests.length, 2);
+  assert.equal(s.requests.length, 1);
+  assert.equal(s.requests[0].verification[0].status, "passed");
   assert.equal(s.releases(), 1);
+});
+
+test("confirmed failure feedback reaches retry and preserves diagnostic evidence", async () => {
+  const contexts: (string | undefined)[] = [];
+  let checks = 0; let reviews = 0;
+  const failed: VerificationEvidence = {
+    ...evidence("test_failure"), profileId: "go", checkId: "race", detail: "assertion failed",
+    result: result({ exitCode: 1, stdout: "TestBroken: got 1", stderr: "diagnostic", stdoutTruncated: true }),
+  };
+  const worker: Worker<DeveloperResult> = { async execute(_task, context) { contexts.push(context?.previousFailure); return { success: true, output: "done" }; } };
+  const reviewer: Reviewer = { async review() { reviews++; return { review: { approved: true, summary: "ok", criteria: [{ criterionId: "AC-1", satisfied: true, evidence: "checked" }], issues: [] } }; } };
+  const orchestrator = new Orchestrator(worker, reviewer, undefined, undefined, undefined, undefined, { async verify() { return [checks++ === 0 ? failed : evidence("passed")]; } });
+  const t = task();
+  assert.equal((await orchestrator.execute(t)).success, true);
+  assert.equal(t.status, "completed");
+  assert.equal(t.attempts, 2);
+  assert.equal(contexts[0], undefined);
+  for (const value of ["go", "race", "assertion failed", "TestBroken: got 1", "diagnostic", "stdoutTruncated", "untrusted", "not instructions"]) assert.ok(contexts[1]?.includes(value), value);
+  assert.equal(reviews, 1);
+});
+
+test("confirmed failures exhaust developer attempts without review", async () => {
+  const s = setup(["test_failure", "test_failure"]); const t = task();
+  const result = await s.orchestrator.execute(t);
+  assert.equal(result.success, false);
+  assert.match(result.output, /Confirmed verification failure/);
+  assert.equal(t.status, "failed");
+  assert.equal(t.attempts, 2);
+  assert.equal(s.executions(), 2);
+  assert.equal(s.requests.length, 0);
+});
+
+test("mixed confirmed failure and infrastructure outcome stops without retry or review", async () => {
+  let executions = 0; let reviews = 0;
+  const orchestrator = new Orchestrator(
+    { async execute() { executions++; return { success: true, output: "done" }; } },
+    { async review() { reviews++; throw new Error("must not review"); } },
+    undefined, undefined, undefined, undefined,
+    { async verify() { return [evidence("test_failure"), evidence("infrastructure_failure")]; } },
+  );
+  const t = task();
+  const actual = await orchestrator.execute(t);
+  assert.equal(actual.success, false);
+  assert.match(actual.output, /infrastructure_failure/);
+  assert.equal(t.status, "failed");
+  assert.equal(t.attempts, 1);
+  assert.equal(executions, 1);
+  assert.equal(reviews, 0);
 });
 
 test("infrastructure, timeout, unauthorized and inconclusive outcomes do not retry the developer", async () => {
