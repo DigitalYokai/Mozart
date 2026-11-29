@@ -8,6 +8,7 @@ import { buildReviewerPrompt } from "../prompts/reviewer.js";
 import { ContainerExecutor } from "../verifiers/container.js";
 import { ProfileVerifier } from "../verifiers/profile.js";
 import { goTestClassifier, goVerificationProfile } from "../verifiers/go.js";
+import { reactClassifier, reactVerificationProfile } from "../verifiers/react.js";
 import { genericClassifier } from "../verifiers/classifiers.js";
 import { LocalVerifier } from "../verifiers/local.js";
 import type { CommandRequest, CommandResult, VerificationEvidence, VerificationProfile } from "../domain/verification.js";
@@ -165,6 +166,37 @@ test("Go profile retains both required commands and isolated environment", () =>
   assert.deepEqual(goVerificationProfile.checks.map(check => check.args), [["test", "-json", "./..."], ["test", "-race", "-json", "./..."]]);
   assert.equal(goVerificationProfile.checks.every(check => check.classifier === goTestClassifier), true);
   assert.equal(goVerificationProfile.environment?.GOPROXY, "off");
+});
+
+test("React profile requires all scripts and distinguishes installation failures", async () => {
+  assert.deepEqual(reactVerificationProfile.checks.map(check => check.id), ["lint", "typecheck", "test", "build"]);
+  assert.match(reactVerificationProfile.image, /^node:24-bookworm@sha256:[a-f0-9]{64}$/);
+  assert.equal(reactVerificationProfile.environment?.CI, "true");
+  for (const check of reactVerificationProfile.checks) {
+    assert.match(check.args[1], /npm ci --offline/);
+    assert.match(check.args[1], new RegExp(`npm run ${check.id} \\|\\| exit 1`));
+    assert.doesNotMatch(check.args[1], /if-present/);
+  }
+  assert.equal(reactClassifier.classify(result({ exitCode: 120 })), "infrastructure_failure");
+  assert.equal(reactClassifier.classify(result({ exitCode: 1 })), "test_failure");
+  const source = await mkdtemp(join(tmpdir(), "mozart-react-"));
+  try {
+    const calls: CommandRequest[] = [];
+    const verifier = new ProfileVerifier(source, reactVerificationProfile, "docker", async request => {
+      calls.push(request);
+      if (request.args[0] !== "run") return result();
+      const script = request.args.at(-1)!;
+      return result({ exitCode: script.includes("npm run typecheck") || script.includes("npm run test") ? 1 : 0 });
+    });
+    const evidence = await verifier.verify();
+    assert.deepEqual(evidence.map(item => item.status), ["passed", "test_failure", "test_failure", "passed"]);
+    assert.deepEqual(evidence.map(item => item.checkId), ["lint", "typecheck", "test", "build"]);
+    for (const request of calls.filter(call => call.args[0] === "run")) {
+      assert.ok(request.args.includes("none"));
+      assert.ok(request.args.includes("--read-only"));
+      assert.ok(request.args.includes("CI=true"));
+    }
+  } finally { await rm(source, { recursive: true, force: true }); }
 });
 
 test("profiles select classifiers and share the same isolated executor", async () => {

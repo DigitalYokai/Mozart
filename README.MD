@@ -71,6 +71,7 @@ mozart profiles
 ```
 
 The trusted `go` profile runs Go tests and race tests in isolated containers.
+The `react` profile checks npm projects with lint, typecheck, test and build scripts.
 After reviewing the digest against your trusted source, prepare its image:
 
 ```sh
@@ -86,10 +87,45 @@ mozart run --workspace ./project --profile go --objective "Implement a REST API"
 
 `--objective` and `--profile` are required. `--workspace` defaults to the
 current directory, and `--constraint` may be repeated. Mozart checks Docker
-and the local image before planning; it does not pull images or install project
-dependencies. The Go verifier runs offline, so external modules must already
+and the local image before planning; it does not pull images. The Go verifier runs offline, so external modules must already
 be available in the trusted image. `mozart profiles` lists the built-in trusted
 profiles without requiring Docker or Codex authentication.
+
+### React and TypeScript projects
+
+Review and pull the pinned Node 24 image before running the profile:
+
+```sh
+docker pull node:24-bookworm@sha256:aca79828f8a4afc627f189387c965625bcc419233946210a3b9522d90a59b5c6
+```
+
+Provide a committed `package-lock.json` and npm scripts named `lint`,
+`typecheck`, `test`, and `build`. All four are mandatory. For example, a
+Vite, Vitest, TypeScript and ESLint project can use `eslint .`, `tsc --noEmit`,
+`vitest run`, and `vite build` respectively. Ensure the scripts exit nonzero on
+failure and do not require a terminal. Mozart sets `CI=true` and invokes each
+with `npm run`.
+
+Prepare the project's npm cache before verification, using Node 24 and a
+compatible Linux environment with access to its configured registry:
+
+```sh
+cd ./project
+npm ci --include=dev --cache .mozart-npm-cache
+mozart run --workspace . --profile react --objective "Implement the requested feature"
+```
+
+Keep `.mozart-npm-cache` available in the workspace (normally gitignored),
+including tarballs for Linux and its CPU architecture, and refresh it when the
+lockfile changes. A host-only cache may omit platform-specific optional
+packages; populate it on the target Linux architecture when necessary. Each
+check gets a separate workspace copy and runs `npm ci --offline --include=dev`
+from that cache before its script. Containers remain network-disabled; packages
+or installation scripts that require network access cannot be used during
+verification. A missing cache, invalid lockfile, or failed install is reported
+as an infrastructure failure; a missing or failing script triggers the normal
+verification failure and retry path. Offline installation is repeated for each
+check, so large projects may take longer and consume temporary disk space.
 
 Exit codes: 0 for a completed workflow, no work, or an informational command;
 1 for a failed workflow; 2 for invalid arguments or configuration; 3 for user

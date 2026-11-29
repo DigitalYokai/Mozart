@@ -25,7 +25,7 @@ test("parses required options, default workspace and repeated constraints", () =
 test("entry point handles help, version, profiles and invalid arguments without starting Codex", () => {
   const help = invoke("--help"); assert.equal(help.status, 0); assert.match(help.stdout, /--constraint/);
   const version = invoke("--version"); assert.equal(version.status, 0); assert.equal(version.stdout.trim(), "0.1.0");
-  const profiles = invoke("profiles"); assert.equal(profiles.status, 0); assert.match(profiles.stdout, /\bgo\b/);
+  const profiles = invoke("profiles"); assert.equal(profiles.status, 0); assert.match(profiles.stdout, /\bgo\b/); assert.match(profiles.stdout, /\breact\b/);
   const invalid = invoke("run", "--objective", "x"); assert.equal(invalid.status, 2); assert.match(invalid.stderr, /--profile/);
   const unknown = invoke("run", "--objective", "x", "--profile", "other"); assert.equal(unknown.status, 2); assert.match(unknown.stderr, /Unknown profile/);
 });
@@ -55,7 +55,8 @@ test("run validates inputs before components, resolves workspace and forwards th
 
 test("trusted profile registry and Docker preflight", async () => {
   const profile = resolveProfile("go")!;
-  assert.deepEqual(listProfiles().map(item => item.id), ["go"]);
+  assert.deepEqual(listProfiles().map(item => item.id), ["go", "react"]);
+  assert.equal(resolveProfile("react")?.id, "react");
   assert.equal(resolveProfile("unknown"), undefined);
   const calls: string[][] = [];
   await checkPrerequisites(profile, async args => { calls.push(args); });
