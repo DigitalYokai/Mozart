@@ -5,13 +5,13 @@ import { Workflow } from "../domain/workflow.js";
 import { Scheduler } from "./scheduler.js";
 import { WorkflowValidator } from "./validator.js";
 import { MetricsCollector } from "./metrics.js";
-import { WorkflowMetrics } from "../domain/metrics.js";
+import type { ExecutionMetrics, WorkflowMetrics } from "../domain/metrics.js";
 import { WorkflowResult } from "../domain/workflow-result.js";
 import { ExecutionContext } from "../domain/execution-context.js";
 import { ReviewValidator } from "./review-validator.js";
 import type { DeveloperResult } from "../domain/developer-result.js";
 import type { Reviewer, ReviewResult } from "../domain/reviewer.js";
-import { ReviewError } from "../domain/review-error.js";
+import { ReviewError, ReviewExecutionError } from "../domain/review-error.js";
 import { buildReviewFeedback } from "../prompts/review-feedback.js";
 import type { Verifier, VerificationEvidence } from "../domain/verification.js";
 
@@ -53,6 +53,7 @@ export class Orchestrator {
         );
 
         // Developer execution
+        const developerStartedAt = performance.now();
         try {
           result = await this.worker.execute(
             task,
@@ -65,19 +66,22 @@ export class Orchestrator {
           };
         }
 
-        this.metrics.record(result.metrics);
+        this.metrics.record("developer", result.metrics ?? { durationMs: performance.now() - developerStartedAt });
 
         // Independent review
         if (result.success) {
           TaskStateMachine.transition(task, "reviewing");
 
           let verification: VerificationEvidence[];
+          const verificationStartedAt = performance.now();
           try {
             verification = this.verifier ? await this.verifier.verify() : [];
           } catch (error) {
+            this.metrics.recordVerification(performance.now() - verificationStartedAt, [], true);
             TaskStateMachine.transition(task, "failed");
             return { success: false, output: `Verification infrastructure failure: ${String(error)}` };
           }
+          if (this.verifier) this.metrics.recordVerification(performance.now() - verificationStartedAt, verification);
           if (!verification.length || verification.some(e => !["passed", "test_failure"].includes(e.status))) {
             TaskStateMachine.transition(task, "failed");
             return { success: false, output: `Verification unavailable or inconclusive: ${JSON.stringify(verification)}` };
@@ -136,14 +140,24 @@ export class Orchestrator {
   }
 
   //MARK: EXECUTE WORKFLOW
-  async executeWorkflow(workflow: Workflow): Promise<WorkflowResult> {
+  async executeWorkflow(workflow: Workflow, options: { preserveMetrics?: boolean } = {}): Promise<WorkflowResult> {
+    if (!options.preserveMetrics) this.metrics.start();
+    try {
+      const report = await this.runWorkflow(workflow);
+      if (!options.preserveMetrics) this.metrics.finish();
+      report.metrics = this.metrics.getSummary();
+      return report;
+    } finally {
+      if (!options.preserveMetrics) this.metrics.finish();
+    }
+  }
+
+  private async runWorkflow(workflow: Workflow): Promise<WorkflowResult> {
     if (workflow.status !== "pending") {
       throw new Error("Workflow is not pending");
     }
 
     this.validator.validate(workflow);
-    this.metrics.reset();
-
     WorkflowStateMachine.transition(workflow, "running");
 
 
@@ -179,6 +193,10 @@ export class Orchestrator {
   getMetrics(): WorkflowMetrics {
     return this.metrics.getSummary();
   }
+
+  startMetrics(): void { this.metrics.start(); }
+  finishMetrics(): void { this.metrics.finish(); }
+  recordPlanning(metrics: ExecutionMetrics): void { this.metrics.record("planner", metrics); }
 
   private buildReport(workflow: Workflow, failure?: { taskId: string; output: string }): WorkflowResult {
     return {
@@ -225,13 +243,23 @@ export class Orchestrator {
         `[Mozart] Review attempt ${attempt}/${maxReviewAttempts}`
       );
 
+      const startedAt = performance.now();
+      let result: ReviewResult;
       try {
-        const result = await this.reviewer.review({
+        result = await this.reviewer.review({
           task,
           developerResult,
           verification,
         });
-
+      } catch (error) {
+        this.metrics.record("reviewer", error instanceof ReviewExecutionError
+          ? error.metrics : { durationMs: performance.now() - startedAt });
+        lastError = error;
+        console.error("[Mozart] Review failed:", error);
+        continue;
+      }
+      this.metrics.record("reviewer", result.metrics ?? { durationMs: performance.now() - startedAt });
+      try {
         this.reviewValidator.validate(task, result.review);
 
         return result;

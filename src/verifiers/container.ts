@@ -25,6 +25,7 @@ export interface ContainerExecution {
   result?: CommandResult;
   error?: string;
   unauthorized?: boolean;
+  commandExecuted?: boolean;
 }
 
 /** Executes only checks captured from trusted configuration; it never interprets test output. */
@@ -71,6 +72,7 @@ export class ContainerExecutor {
           "--mount", `type=bind,src=${copy},dst=/workspace`,
           "--workdir", "/workspace", "--entrypoint", check.executable, this.profile.image, ...check.args],
       };
+      execution.commandExecuted = true;
       execution.result = await this.run(request);
       // Docker reserves 125–127 for launch failures; treat them conservatively.
       if (!execution.result.timedOut && execution.result.exitCode !== null && execution.result.exitCode >= 125) {

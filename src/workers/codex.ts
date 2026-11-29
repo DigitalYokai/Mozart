@@ -20,16 +20,11 @@ export class CodexWorker implements Worker<DeveloperResult> {
 
     const startedAt = performance.now(); // Start of elapsed time
 
-    const usage: TokenUsage = {
-      inputTokens: 0,
-      cachedInputTokens: 0,
-      outputTokens: 0,
-    };
-
-    const thread = this.getOrCreateThread(task.id);
-    const prompt = buildDeveloperPrompt(task, context)
+    let usage: TokenUsage | undefined;
 
     try {
+      const thread = this.getOrCreateThread(task.id);
+      const prompt = buildDeveloperPrompt(task, context);
       const { events } = await thread.runStreamed(prompt, {
         outputSchema: developerOutputSchema,
       });
@@ -50,9 +45,7 @@ export class CodexWorker implements Worker<DeveloperResult> {
 
           case "turn.completed":
             completed = true;
-            usage.inputTokens = event.usage.input_tokens;
-            usage.cachedInputTokens = event.usage.cached_input_tokens;
-            usage.outputTokens = event.usage.output_tokens;
+            usage = { inputTokens: event.usage.input_tokens, cachedInputTokens: event.usage.cached_input_tokens, outputTokens: event.usage.output_tokens };
 
             break;
 

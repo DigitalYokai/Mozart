@@ -32,6 +32,37 @@ into independent components.
 - **Workflows** — Define the structure of execution.
 - **Metrics** — Track execution performance.
 
+## Execution metrics
+
+`Mozart.run()` returns `metrics` for executed and rejected plans. If planning,
+approval, or execution throws, `mozart.getMetrics()` returns the final snapshot;
+the original error still propagates. A new run resets the snapshot. Direct
+`orchestrator.executeWorkflow()` calls start a separate measurement and expose
+it through the returned report or `orchestrator.getMetrics()` after an error.
+
+`planner`, `developer`, and `reviewer` each report `totalAttempts` (component
+invocations), `totalDurationMs`, `usage`, and
+`executionsWithUnavailableTokenUsage`. `developer.totalAttempts` is also the
+number of developer attempts. The existing top-level `totalAttempts`,
+`totalDurationMs`, `usage`, and `executionsWithUnavailableTokenUsage` retain
+their developer-plus-reviewer meaning. `aggregateKnownUsage` adds known planner
+usage to those token totals; unavailable usage is not estimated.
+
+`verifier` reports invocations, commands executed, invocation duration, and
+check outcomes, including unauthorized checks. Commands count check requests
+submitted to the executor, excluding container cleanup; a submitted command
+may fail before the command inside the container actually starts. For custom
+verifiers, set `commandExecuted` on each evidence item; when omitted, an item
+with a result is counted as one command. Infrastructure errors include both
+classified check errors and verifier invocations that throw. A throwing custom
+verifier cannot provide partial evidence through the current interface.
+
+`cumulativeComponentDurationMs` is the sum of planner, developer, reviewer,
+and verifier invocation durations. `elapsedMs` is monotonic wall-clock time
+from the beginning to the end of the run, including human approval and other
+overhead. Component durations may be supplied by integrations, so neither
+duration is derived from or expected to equal the other.
+
 ## Tech Stack
 
 - TypeScript

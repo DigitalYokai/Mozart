@@ -30,6 +30,8 @@ export interface VerificationEvidence {
   detail?: string;
   profileId?: string;
   checkId?: string;
+  /** True when this check was submitted for execution; cleanup commands are excluded. */
+  commandExecuted?: boolean;
 }
 
 /** Classifiers are trusted application code, not project-supplied configuration. */

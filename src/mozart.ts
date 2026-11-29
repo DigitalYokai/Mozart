@@ -8,6 +8,7 @@ import type { MozartResult } from "./domain/mozart-result.js";
 import { Orchestrator } from "./engine/orchestrator.js";
 import { WorkflowFactory } from "./engine/workflow-factory.js";
 import { ApprovalProvider } from "./domain/approval.js";
+import { PlanningExecutionError } from "./domain/planning-error.js";
 
 export class Mozart {
   constructor(
@@ -21,33 +22,56 @@ export class Mozart {
     request: PlanningRequest,
     maxAttempts = 3,
   ): Promise<MozartResult> {
-    console.log("[Mozart] Planning...");
+    this.orchestrator.startMetrics();
+    try {
+      console.log("[Mozart] Planning...");
 
-    const planning = await this.planner.plan(request);
+      const startedAt = performance.now();
+      let planning;
+      try {
+        planning = await this.planner.plan(request);
+      } catch (error) {
+        this.orchestrator.recordPlanning(error instanceof PlanningExecutionError
+          ? error.metrics : { durationMs: performance.now() - startedAt });
+        throw error;
+      }
+      this.orchestrator.recordPlanning(planning.metrics ?? { durationMs: performance.now() - startedAt });
 
-    const workflow = this.factory.create(
-      planning.plan,
-      maxAttempts,
-    );
-    const decision = await this.approval.approve(workflow);
+      const workflow = this.factory.create(
+        planning.plan,
+        maxAttempts,
+      );
+      const decision = await this.approval.approve(workflow);
 
-    if (!decision.approved) {
+      if (!decision.approved) {
+        this.orchestrator.finishMetrics();
+        return {
+          status: "rejected",
+          planning,
+          metrics: this.getMetrics(),
+          reason: decision.reason ?? "Workflow rejected",
+        };
+      }
+      console.log("[Mozart] Workflow created");
+      console.log(`[Mozart] Tasks: ${workflow.tasks.length}`);
+
+      const execution =
+        await this.orchestrator.executeWorkflow(workflow, { preserveMetrics: true });
+
+      this.orchestrator.finishMetrics();
+      const metrics = this.getMetrics();
+      execution.metrics = metrics;
+
       return {
-        status: "rejected",
+        status: "executed",
         planning,
-        reason: decision.reason ?? "Workflow rejected",
+        execution,
+        metrics,
       };
+    } finally {
+      this.orchestrator.finishMetrics();
     }
-    console.log("[Mozart] Workflow created");
-    console.log(`[Mozart] Tasks: ${workflow.tasks.length}`);
-
-    const execution =
-      await this.orchestrator.executeWorkflow(workflow);
-
-    return {
-      status: "executed",
-      planning,
-      execution,
-    };
   }
+
+  getMetrics() { return this.orchestrator.getMetrics(); }
 }

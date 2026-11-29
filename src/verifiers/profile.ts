@@ -19,7 +19,7 @@ export class ProfileVerifier implements Verifier {
     const evidence: VerificationEvidence[] = [];
     for (const check of this.profile.checks) {
       const execution = await this.executor.execute(check.id);
-      const item: VerificationEvidence = { profileId: this.profile.id, checkId: check.id, command: execution.command, status: "infrastructure_failure", result: execution.result };
+      const item: VerificationEvidence = { profileId: this.profile.id, checkId: check.id, command: execution.command, status: "infrastructure_failure", result: execution.result, commandExecuted: execution.commandExecuted ?? false };
       if (execution.unauthorized) { item.status = "unauthorized"; item.detail = execution.error; }
       else if (execution.error || !execution.result) item.detail = execution.error ?? "No execution result";
       else {
