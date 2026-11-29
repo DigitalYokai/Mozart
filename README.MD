@@ -51,6 +51,59 @@ criteria expose `{ id, description }`.
 Use Node.js 24.x and npm. Install the exact dependencies from the committed
 lockfile with `npm ci`.
 
+## Command-line interface
+
+Requirements: Node.js 24.x, npm, working Codex credentials, and Docker with an
+accessible daemon and the trusted verification image installed locally. Runs
+start real Codex sessions and may consume credits. Mozart asks for human approval
+before execution; it does not automatically approve workflows.
+
+From a local checkout:
+
+```sh
+npm ci
+npm run build
+npm link
+
+mozart --help
+mozart --version
+mozart profiles
+```
+
+The trusted `go` profile runs Go tests and race tests in isolated containers.
+After reviewing the digest against your trusted source, prepare its image:
+
+```sh
+docker pull golang:1.24@sha256:d2d2bc1c84f7e60d7d2438a3836ae7d0c847f4888464e7ec9ba3a1339a1ee804
+```
+
+For example:
+
+```sh
+mozart run --workspace ./project --profile go --objective "Implement a REST API" \
+  --constraint "Preserve existing interfaces" --constraint "Use only the standard library"
+```
+
+`--objective` and `--profile` are required. `--workspace` defaults to the
+current directory, and `--constraint` may be repeated. Mozart checks Docker
+and the local image before planning; it does not pull images or install project
+dependencies. The Go verifier runs offline, so external modules must already
+be available in the trusted image. `mozart profiles` lists the built-in trusted
+profiles without requiring Docker or Codex authentication.
+
+Exit codes: 0 for a completed workflow, no work, or an informational command;
+1 for a failed workflow; 2 for invalid arguments or configuration; 3 for user
+rejection; 4 for missing infrastructure or an unexpected execution error; and
+130 for a normal SIGINT termination on systems that report it. Interrupting a
+run does not guarantee graceful cleanup. Metrics count known usage only and
+report unavailable usage separately. On an execution exception, the engine does
+not expose task counts or enough information to calculate retries, so the CLI
+reports retries as unavailable. Verification infrastructure failure detection
+uses the engine's existing failure messages because its report has no typed
+failure category.
+
+## Development commands
+
 ```sh
 npm ci
 npm run typecheck        # strict TypeScript checking, without emitting files
