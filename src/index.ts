@@ -1,40 +1,39 @@
-import { CodexReviewer } from "./reviewers/codex.js";
-import type { Task } from "./domain/task.js";
+import { Mozart } from "./mozart.js";
 
-const reviewer = new CodexReviewer(
-  "/tmp/mozart-playground"
+import { CodexPlanner } from "./planners/codex.js";
+import { CodexWorker } from "./workers/codex.js";
+import { CodexReviewer } from "./reviewers/codex.js";
+
+import { Orchestrator } from "./engine/orchestrator.js";
+import { ConsoleApproval } from "./approvals/console.js";
+
+const workingDirectory = "/tmp/mozart-playground";
+
+const planner = new CodexPlanner(workingDirectory);
+const worker = new CodexWorker(workingDirectory);
+const reviewer = new CodexReviewer(workingDirectory);
+const approval = new ConsoleApproval();
+
+const orchestrator = new Orchestrator(
+  worker,
+  reviewer
 );
 
-const task: Task = {
-  id: "001",
-  objective: "Implement an HTTP server in Go",
-  status: "reviewing",
-  dependencies: [],
-  acceptanceCriteria: [
-    "A main.go file exists",
-    "A GET /health endpoint exists",
-    "A nonexistent_file.go file exists",
-  ],
-  attempts: 1,
-  maxAttempts: 3,
-};
+const mozart = new Mozart(
+  planner,
+  orchestrator,
+  approval
+);
 
-const result = await reviewer.review({
-  task,
-  developerResult: {
-    success: true,
-    output: "All requirements implemented successfully.",
-    data: {
-      success: true,
-      summary: "All files have been created.",
-      filesChanged: [
-        "main.go",
-        "nonexistent_file.go",
-      ],
-      testsPassed: true,
-      issues: [],
-    },
-  },
+const result = await mozart.run({
+  objective: "Build a simple REST API in Go.",
+  constraints: [
+    "Use only the Go standard library.",
+    "Use in-memory storage.",
+    "Implement a GET /health endpoint.",
+    "Include automated tests.",
+  ],
 });
 
+console.log("\n--- MOZART EXECUTION REPORT ---\n");
 console.log(JSON.stringify(result, null, 2));

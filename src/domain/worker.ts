@@ -10,6 +10,6 @@ export interface WorkerResult<T = unknown> {
 }
 
 export interface Worker<T = unknown> {
-  execute(task: Task, context?: ExecutionContext): Promise<WorkerResult>;
+  execute(task: Task, context?: ExecutionContext): Promise<WorkerResult<T>>;
   release?(taskId: string): void;
 }

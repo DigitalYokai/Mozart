@@ -16,9 +16,7 @@ OBJECTIVE:
 ${task.objective}
 
 ACCEPTANCE CRITERIA:
-${task.acceptanceCriteria
-      .map((criterion, i) => `${i + 1}. ${criterion}`)
-      .join("\n")}
+${JSON.stringify(task.acceptanceCriteria, null, 2)}
 
 DEVELOPER REPORT:
 ${JSON.stringify(developerResult.data ?? developerResult.output, null, 2)}
@@ -41,6 +39,10 @@ REVIEW RULES:
 - Do not claim that tests passed unless verified.
 - Reject the implementation if required evidence
   is missing.
+- Copy each acceptance criterion verbatim from the
+  provided JSON array.
+- Do not add numbering, prefixes, or formatting.
+- Do not paraphrase acceptance criteria.
 
 RESTRICTIONS:
 - Do not modify repository files.

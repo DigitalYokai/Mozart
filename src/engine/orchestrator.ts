@@ -8,70 +8,113 @@ import { MetricsCollector } from "./metrics.js";
 import { WorkflowMetrics } from "../domain/metrics.js";
 import { WorkflowResult } from "../domain/workflow-result.js";
 import { ExecutionContext } from "../domain/execution-context.js";
+import { ReviewValidator } from "./review-validator.js";
+import type { DeveloperResult } from "../domain/developer-result.js";
+import type { Reviewer, ReviewResult } from "../domain/reviewer.js";
+import { ReviewError } from "../domain/review-error.js";
+import { buildReviewFeedback } from "../prompts/review-feedback.js";
 
 export class Orchestrator {
   constructor(
-    private readonly worker: Worker,
+    private readonly worker: Worker<DeveloperResult>,
+    private readonly reviewer: Reviewer,
     private readonly scheduler = new Scheduler(),
     private readonly validator = new WorkflowValidator(),
     private readonly metrics = new MetricsCollector(),
+    private readonly reviewValidator = new ReviewValidator(),
+
   ) { }
 
-  async execute(task: Task): Promise<WorkerResult> {
+  async execute(
+    task: Task
+  ): Promise<WorkerResult<DeveloperResult>> {
     if (task.status !== "pending") {
       throw new Error(`Task ${task.id} is not pending`);
     }
 
-    let result: WorkerResult = {
+    let result: WorkerResult<DeveloperResult> = {
       success: false,
       output: "No attempts remaining",
     };
 
-
     const context: ExecutionContext = {};
-    while (task.attempts < task.maxAttempts) {
-      TaskStateMachine.transition(task, "running");
 
-      task.attempts++;
+    try {
+      while (task.attempts < task.maxAttempts) {
+        TaskStateMachine.transition(task, "running");
 
-      console.log(
-        `[Mozart] Task ${task.id} — Attempt ${task.attempts}/${task.maxAttempts}`
-      );
+        task.attempts++;
 
-      try {
-        result = await this.worker.execute(task, context);
-      } catch (error) {
-        result = {
-          success: false,
-          output: String(error),
-        };
+        console.log(
+          `[Mozart] Task ${task.id} — ` +
+          `Attempt ${task.attempts}/${task.maxAttempts}`
+        );
 
+        // Developer execution
+        try {
+          result = await this.worker.execute(
+            task,
+            context
+          );
+        } catch (error) {
+          result = {
+            success: false,
+            output: String(error),
+          };
+        }
+
+        this.metrics.record(result.metrics);
+
+        // Independent review
+        if (result.success) {
+          TaskStateMachine.transition(task, "reviewing");
+
+          let reviewResult: ReviewResult;
+
+          try {
+            reviewResult = await this.reviewTask(
+              task,
+              result
+            );
+          } catch (error) {
+            TaskStateMachine.transition(task, "failed");
+
+            throw error;
+          }
+
+          if (reviewResult.review.approved) {
+            TaskStateMachine.transition(task, "completed");
+
+            console.log(
+              `[Mozart] Task ${task.id} approved`
+            );
+
+            return result;
+          }
+
+          // Reviewer rejected the implementation
+          result.success = false;
+          result.output = buildReviewFeedback(reviewResult.review);
+        }
+
+        // Developer failure or review rejection
+        TaskStateMachine.transition(task, "failed");
+
+        context.previousFailure = result.output;
+
+        console.log(`[Mozart] Failed: ${result.output}`);
+
+        if (task.attempts < task.maxAttempts) {
+          TaskStateMachine.transition(task, "pending");
+
+          console.log("[Mozart] Retrying...");
+        }
       }
-      this.metrics.record(result.metrics)
 
-      if (result.success) {
-        TaskStateMachine.transition(task, "reviewing");
-
-        // Temporary review implementation
-        TaskStateMachine.transition(task, "completed");
-        this.worker.release?.(task.id);
-
-        return result;
-      }
-
-      TaskStateMachine.transition(task, "failed");
-      context.previousFailure = result.output; //saves reason why task failed
-      console.log(`[Mozart] Failed: ${result.output}`);
-
-      if (task.attempts < task.maxAttempts) {
-        TaskStateMachine.transition(task, "pending");
-
-        console.log("[Mozart] Retrying...");
-      }
+      return result;
+    } finally {
+      this.worker.release?.(task.id);
     }
-    this.worker.release?.(task.id);
-
-    return result;
   }
 
   //MARK: EXECUTE WORKFLOW
@@ -143,6 +186,47 @@ export class Orchestrator {
 
       metrics: this.metrics.getSummary(),
     };
+  }
+
+  private async reviewTask(
+    task: Task,
+    developerResult: WorkerResult<DeveloperResult>,
+  ): Promise<ReviewResult> {
+    const maxReviewAttempts = 2;
+
+    let lastError: unknown;
+
+    for (
+      let attempt = 1;
+      attempt <= maxReviewAttempts;
+      attempt++
+    ) {
+      console.log(
+        `[Mozart] Review attempt ${attempt}/${maxReviewAttempts}`
+      );
+
+      try {
+        const result = await this.reviewer.review({
+          task,
+          developerResult,
+        });
+
+        this.reviewValidator.validate(task, result.review);
+
+        return result;
+      } catch (error) {
+        lastError = error;
+
+        console.error(
+          "[Mozart] Review failed:",
+          error
+        );
+      }
+    }
+
+    throw new ReviewError(
+      `Review attempts exhausted: ${String(lastError)}`
+    );
   }
 }
 
