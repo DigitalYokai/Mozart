@@ -6,6 +6,8 @@ import { CodexReviewer } from "./reviewers/codex.js";
 
 import { Orchestrator } from "./engine/orchestrator.js";
 import { ConsoleApproval } from "./approvals/console.js";
+import { ProfileVerifier } from "./verifiers/profile.js";
+import { goVerificationProfile } from "./verifiers/go.js";
 
 const workingDirectory = "/tmp/mozart-playground";
 
@@ -14,9 +16,14 @@ const worker = new CodexWorker(workingDirectory);
 const reviewer = new CodexReviewer(workingDirectory);
 const approval = new ConsoleApproval();
 
+// Trusted operator policy: install this image locally before running Mozart.
+const verifier = new ProfileVerifier(workingDirectory, goVerificationProfile);
+
 const orchestrator = new Orchestrator(
   worker,
-  reviewer
+  reviewer,
+  undefined, undefined, undefined, undefined,
+  verifier
 );
 
 const mozart = new Mozart(

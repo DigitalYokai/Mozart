@@ -1,0 +1,265 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { Orchestrator } from "../engine/orchestrator.js";
+import { buildReviewerPrompt } from "../prompts/reviewer.js";
+import { ContainerExecutor } from "../verifiers/container.js";
+import { ProfileVerifier } from "../verifiers/profile.js";
+import { goTestClassifier, goVerificationProfile } from "../verifiers/go.js";
+import { genericClassifier } from "../verifiers/classifiers.js";
+import { LocalVerifier } from "../verifiers/local.js";
+import type { CommandRequest, CommandResult, VerificationEvidence, VerificationProfile } from "../domain/verification.js";
+import type { Task } from "../domain/task.js";
+import type { Reviewer, ReviewRequest } from "../domain/reviewer.js";
+import type { Worker } from "../domain/worker.js";
+import type { DeveloperResult } from "../domain/developer-result.js";
+
+const result = (overrides: Partial<CommandResult> = {}): CommandResult => ({
+  stdout: "", stderr: "", exitCode: 0, signal: null, durationMs: 1, timedOut: false,
+  stdoutTruncated: false, stderrTruncated: false, ...overrides,
+});
+const command = { executable: "/usr/local/go/bin/go", args: ["test", "-json", "./..."], cwd: "/workspace" };
+const profile = (timeoutMs = 1000, image = "trusted"): VerificationProfile => ({
+  id: "go-test", image, checks: [{ id: "test", executable: command.executable, args: command.args, timeoutMs, classifier: goTestClassifier }],
+});
+const evidence = (status: VerificationEvidence["status"]): VerificationEvidence => ({ command, status, result: result() });
+const task = (): Task => ({ id: "t", objective: "implement", dependencies: [], acceptanceCriteria: ["works"], attempts: 0, maxAttempts: 2, status: "pending" });
+
+function setup(statuses: VerificationEvidence["status"][]) {
+  let executions = 0;
+  let releases = 0;
+  const requests: ReviewRequest[] = [];
+  const worker: Worker<DeveloperResult> = {
+    async execute() { executions++; return { success: true, output: "done" }; },
+    release() { releases++; },
+  };
+  const reviewer: Reviewer = { async review(request) {
+    requests.push(request);
+    return { review: { approved: true, summary: "ok", criteria: [{ criterion: "works", satisfied: true, evidence: "inspected" }], issues: [] } };
+  } };
+  const verifier = { async verify() { return [evidence(statuses.shift() ?? "passed")]; } };
+  const orchestrator = new Orchestrator(worker, reviewer, undefined, undefined, undefined, undefined, verifier);
+  return { orchestrator, requests, executions: () => executions, releases: () => releases };
+}
+
+test("successful verification is given to the reviewer and allows approval", async () => {
+  const s = setup(["passed"]); const t = task();
+  assert.equal((await s.orchestrator.execute(t)).success, true);
+  assert.equal(t.status, "completed");
+  assert.equal(s.requests[0].verification[0].status, "passed");
+  assert.match(buildReviewerPrompt(s.requests[0]), /INDEPENDENT VERIFICATION EVIDENCE/);
+  assert.match(buildReviewerPrompt(s.requests[0]), /\/usr\/local\/go\/bin\/go/);
+  assert.equal(s.releases(), 1);
+});
+
+test("confirmed test failure forces a developer retry even if reviewer approves", async () => {
+  const s = setup(["test_failure", "passed"]); const t = task();
+  assert.equal((await s.orchestrator.execute(t)).success, true);
+  assert.equal(s.executions(), 2);
+  assert.equal(s.requests.length, 2);
+  assert.equal(s.releases(), 1);
+});
+
+test("infrastructure, timeout, unauthorized and inconclusive outcomes do not retry the developer", async () => {
+  for (const status of ["infrastructure_failure", "timeout", "unauthorized", "inconclusive"] as const) {
+    const s = setup([status]); const t = task();
+    assert.equal((await s.orchestrator.execute(t)).success, false);
+    assert.equal(s.executions(), 1);
+    assert.equal(s.requests.length, 0);
+    assert.equal(t.status, "failed");
+    assert.equal(s.releases(), 1);
+  }
+});
+
+test("review validation retries are bounded without rerunning the developer", async () => {
+  let executions = 0; let reviews = 0; let releases = 0;
+  const worker: Worker<DeveloperResult> = { async execute() { executions++; return { success: true, output: "done" }; }, release() { releases++; } };
+  const reviewer: Reviewer = { async review() {
+    reviews++;
+    return { review: { approved: true, summary: "invalid", criteria: [], issues: [] } };
+  } };
+  const orchestrator = new Orchestrator(worker, reviewer, undefined, undefined, undefined, undefined, { async verify() { return [evidence("passed")]; } });
+  const t = task();
+  await assert.rejects(orchestrator.execute(t), /Review attempts exhausted/);
+  assert.equal(reviews, 2);
+  assert.equal(executions, 1);
+  assert.equal(t.status, "failed");
+  assert.equal(releases, 1);
+});
+
+test("workflow failure report retains the verification reason", async () => {
+  const s = setup(["infrastructure_failure"]);
+  const report = await s.orchestrator.executeWorkflow({ id: "w", objective: "test", status: "pending", tasks: [task()] });
+  assert.equal(report.status, "failed");
+  assert.equal(report.failure?.taskId, "t");
+  assert.match(report.failure?.output ?? "", /infrastructure_failure/);
+});
+
+test("nonzero exits need a Go test failure event, and timeouts remain distinct", () => {
+  assert.equal(goTestClassifier.classify(result({ exitCode: 1, stderr: "cache unavailable" })), "inconclusive");
+  assert.equal(goTestClassifier.classify(result({ exitCode: 1, stdout: '{"Action":"fail","Package":"example","Test":"TestBroken"}\n' })), "test_failure");
+  assert.equal(goTestClassifier.classify(result({ exitCode: 125 })), "infrastructure_failure");
+  assert.equal(goTestClassifier.classify(result({ timedOut: true, signal: "SIGKILL", exitCode: null })), "timeout");
+});
+
+test("generic classifier treats execution problems as infrastructure and nonzero as inconclusive", () => {
+  assert.equal(genericClassifier.classify(result()), "passed");
+  assert.equal(genericClassifier.classify(result({ error: "ENOENT", exitCode: null })), "infrastructure_failure");
+  assert.equal(genericClassifier.classify(result({ timedOut: true, signal: "SIGKILL", exitCode: null })), "timeout");
+  assert.equal(genericClassifier.classify(result({ signal: "SIGTERM", exitCode: null })), "infrastructure_failure");
+  assert.equal(genericClassifier.classify(result({ exitCode: 1 })), "inconclusive");
+});
+
+test("Go profile retains both required commands and isolated environment", () => {
+  assert.deepEqual(goVerificationProfile.checks.map(check => check.args), [["test", "-json", "./..."], ["test", "-race", "-json", "./..."]]);
+  assert.equal(goVerificationProfile.checks.every(check => check.classifier === goTestClassifier), true);
+  assert.equal(goVerificationProfile.environment?.GOPROXY, "off");
+});
+
+test("profiles select classifiers and share the same isolated executor", async () => {
+  const source = await mkdtemp(join(tmpdir(), "mozart-profiles-"));
+  const calls: CommandRequest[] = [];
+  try {
+    const failure = '{"Action":"fail","Package":"sample","Test":"TestBroken"}\n';
+    const run = async (request: CommandRequest): Promise<CommandResult> => {
+      calls.push(request);
+      return request.args[0] === "run" ? result({ exitCode: 1, stdout: failure }) : result();
+    };
+    const other: VerificationProfile = { id: "synthetic", image: "synthetic-image", environment: { TEST_MODE: "offline" }, checks: [
+      { id: "check", executable: "/usr/bin/check", args: ["--verify"], timeoutMs: 2000, classifier: genericClassifier },
+    ] };
+    const synthetic = await new ProfileVerifier(source, other, "docker", run).verify();
+    const go = await new ProfileVerifier(source, profile(), "docker", run).verify();
+    assert.equal(synthetic[0].status, "inconclusive");
+    assert.equal(synthetic[0].profileId, "synthetic");
+    assert.equal(go[0].status, "test_failure");
+    for (const request of calls.filter(call => call.args[0] === "run")) {
+      for (const flag of ["--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534:65534", "--memory", "--pids-limit"]) assert.ok(request.args.includes(flag), flag);
+      assert.equal(request.args.some(arg => arg.includes(source)), false);
+    }
+    assert.ok(calls[0].args.includes("TEST_MODE=offline"));
+  } finally { await rm(source, { recursive: true, force: true }); }
+});
+
+test("synthetic profile works with the unchanged orchestrator", async () => {
+  const source = await mkdtemp(join(tmpdir(), "mozart-synthetic-"));
+  try {
+    const synthetic: VerificationProfile = { id: "synthetic", image: "trusted", checks: [{ id: "check", executable: "/usr/bin/check", args: [], timeoutMs: 1000, classifier: genericClassifier }] };
+    const verifier = new ProfileVerifier(source, synthetic, "docker", async () => result());
+    let received: ReviewRequest | undefined;
+    const worker: Worker<DeveloperResult> = { async execute() { return { success: true, output: "done" }; } };
+    const reviewer: Reviewer = { async review(request) { received = request; return { review: { approved: true, summary: "ok", criteria: [{ criterion: "works", satisfied: true, evidence: "checked" }], issues: [] } }; } };
+    const orchestrator = new Orchestrator(worker, reviewer, undefined, undefined, undefined, undefined, verifier);
+    assert.equal((await orchestrator.execute(task())).success, true);
+    assert.equal(received?.verification[0].profileId, "synthetic");
+    assert.equal(received?.verification[0].command.executable, "/usr/bin/check");
+  } finally { await rm(source, { recursive: true, force: true }); }
+});
+
+test("profiles are copied and cannot override container security options", async () => {
+  const source = await mkdtemp(join(tmpdir(), "mozart-profile-copy-"));
+  try {
+    const args = ["--safe"];
+    const configured: VerificationProfile = { id: "example", image: "trusted", environment: { MODE: "safe" }, checks: [{ id: "check", executable: "/usr/bin/check", args, timeoutMs: 1000, classifier: genericClassifier }] };
+    const calls: CommandRequest[] = [];
+    const verifier = new ProfileVerifier(source, configured, "docker", async request => { calls.push(request); return result(); });
+    args[0] = "--changed";
+    (configured.environment as Record<string, string>).MODE = "changed";
+    assert.equal((await verifier.verify())[0].status, "passed");
+    assert.ok(calls[0].args.includes("--safe"));
+    assert.ok(calls[0].args.includes("MODE=safe"));
+    assert.equal(calls[0].args.includes("--changed"), false);
+    const invalid = new ProfileVerifier(source, { ...configured, environment: { HOME: "/host" } }, "docker", async () => { throw new Error("must not execute"); });
+    assert.equal((await invalid.verify())[0].status, "unauthorized");
+  } finally { await rm(source, { recursive: true, force: true }); }
+});
+
+test("container launch errors and classifier errors fail closed", async () => {
+  const source = await mkdtemp(join(tmpdir(), "mozart-profile-error-"));
+  try {
+    const dockerError = new ProfileVerifier(source, profile(), "docker", async request => request.args[0] === "run" ? result({ exitCode: 125 }) : result());
+    assert.equal((await dockerError.verify())[0].status, "infrastructure_failure");
+    const bad = profile();
+    const invalid: VerificationProfile = { ...bad, checks: bad.checks.map(check => ({ ...check, classifier: { classify() { throw new Error("broken"); } } })) };
+    assert.equal((await new ProfileVerifier(source, invalid, "docker", async () => result()).verify())[0].status, "infrastructure_failure");
+  } finally { await rm(source, { recursive: true, force: true }); }
+});
+
+test("copies the workspace, isolates writes to the copy, and cleans up", async () => {
+  const source = await mkdtemp(join(tmpdir(), "mozart-source-"));
+  let snapshot = "";
+  const calls: CommandRequest[] = [];
+  try {
+    await writeFile(join(source, "file"), "original");
+    const run = async (request: CommandRequest): Promise<CommandResult> => {
+      calls.push(request);
+      if (request.args[0] === "run") {
+        const mount = request.args.find(arg => arg.startsWith("type=bind,src="))!;
+        snapshot = mount.slice("type=bind,src=".length, mount.indexOf(",dst="));
+        await writeFile(join(snapshot, "file"), "modified");
+      }
+      return result();
+    };
+    const verifier = new ProfileVerifier(source, profile(), "docker", run);
+    assert.equal((await verifier.verify())[0].status, "passed");
+    assert.equal(await readFile(join(source, "file"), "utf8"), "original");
+    await assert.rejects(stat(dirname(snapshot)), { code: "ENOENT" });
+    assert.equal(calls[1].args[0], "rm");
+    assert.ok(calls[0].args.includes("--network"));
+    assert.ok(calls[0].args.includes("--read-only"));
+  } finally { await rm(source, { recursive: true, force: true }); }
+});
+
+test("rejects an unauthorized check before invoking Docker", async () => {
+  let called = false;
+  const executor = new ContainerExecutor("/unused", profile(), "docker", async () => { called = true; return result(); });
+  assert.equal((await executor.execute("unknown")).unauthorized, true);
+  assert.equal(called, false);
+});
+
+test("timeout still removes the container and temporary copy", async () => {
+  const source = await mkdtemp(join(tmpdir(), "mozart-source-"));
+  let snapshot = ""; let cleaned = false;
+  try {
+    const run = async (request: CommandRequest): Promise<CommandResult> => {
+      if (request.args[0] === "run") {
+        const mount = request.args.find(arg => arg.startsWith("type=bind,src="))!;
+        snapshot = mount.slice("type=bind,src=".length, mount.indexOf(",dst="));
+        return result({ timedOut: true, exitCode: null, signal: "SIGKILL" });
+      }
+      cleaned = true; return result();
+    };
+    const verifier = new ProfileVerifier(source, profile(100), "docker", run);
+    assert.equal((await verifier.verify())[0].status, "timeout");
+    assert.equal(cleaned, true);
+    await assert.rejects(stat(dirname(snapshot)), { code: "ENOENT" });
+  } finally { await rm(source, { recursive: true, force: true }); }
+});
+
+test("real container cannot write the original workspace", { skip: !process.env.MOZART_CONTAINER_TEST_IMAGE, timeout: 180000 }, async () => {
+  const source = await mkdtemp(join(tmpdir(), "mozart-source-"));
+  let snapshot = "";
+  try {
+    const original = join(source, "sentinel");
+    await writeFile(original, "original");
+    await writeFile(join(source, "go.mod"), "module example.test/isolation\n\ngo 1.24\n");
+    await writeFile(join(source, "isolation_test.go"), `package isolation
+import ("os"; "testing")
+func TestIsolation(t *testing.T) {
+  if err := os.WriteFile(${JSON.stringify(original)}, []byte("changed"), 0666); err == nil { t.Fatal("original was writable") }
+  if err := os.WriteFile("sentinel", []byte("copy"), 0666); err != nil { t.Fatal(err) }
+}\n`);
+    const run = async (request: CommandRequest) => {
+      const mount = request.args.find(arg => arg.startsWith("type=bind,src="));
+      if (mount) snapshot = mount.slice("type=bind,src=".length, mount.indexOf(",dst="));
+      return new LocalVerifier([request]).execute(request);
+    };
+    const verifier = new ProfileVerifier(source, profile(150000, process.env.MOZART_CONTAINER_TEST_IMAGE!), "docker", run);
+    const actual = (await verifier.verify())[0];
+    assert.equal(actual.status, "passed", JSON.stringify(actual));
+    assert.equal(await readFile(original, "utf8"), "original");
+    await assert.rejects(stat(dirname(snapshot)), { code: "ENOENT" });
+  } finally { await rm(source, { recursive: true, force: true }); }
+});

@@ -13,6 +13,7 @@ import type { DeveloperResult } from "../domain/developer-result.js";
 import type { Reviewer, ReviewResult } from "../domain/reviewer.js";
 import { ReviewError } from "../domain/review-error.js";
 import { buildReviewFeedback } from "../prompts/review-feedback.js";
+import type { Verifier, VerificationEvidence } from "../domain/verification.js";
 
 export class Orchestrator {
   constructor(
@@ -22,6 +23,7 @@ export class Orchestrator {
     private readonly validator = new WorkflowValidator(),
     private readonly metrics = new MetricsCollector(),
     private readonly reviewValidator = new ReviewValidator(),
+    private readonly verifier?: Verifier,
 
   ) { }
 
@@ -69,12 +71,25 @@ export class Orchestrator {
         if (result.success) {
           TaskStateMachine.transition(task, "reviewing");
 
+          let verification: VerificationEvidence[];
+          try {
+            verification = this.verifier ? await this.verifier.verify() : [];
+          } catch (error) {
+            TaskStateMachine.transition(task, "failed");
+            return { success: false, output: `Verification infrastructure failure: ${String(error)}` };
+          }
+          if (!verification.length || verification.some(e => !["passed", "test_failure"].includes(e.status))) {
+            TaskStateMachine.transition(task, "failed");
+            return { success: false, output: `Verification unavailable or inconclusive: ${JSON.stringify(verification)}` };
+          }
+
           let reviewResult: ReviewResult;
 
           try {
             reviewResult = await this.reviewTask(
               task,
-              result
+              result,
+              verification
             );
           } catch (error) {
             TaskStateMachine.transition(task, "failed");
@@ -82,7 +97,7 @@ export class Orchestrator {
             throw error;
           }
 
-          if (reviewResult.review.approved) {
+          if (reviewResult.review.approved && verification.every(e => e.status === "passed")) {
             TaskStateMachine.transition(task, "completed");
 
             console.log(
@@ -95,6 +110,9 @@ export class Orchestrator {
           // Reviewer rejected the implementation
           result.success = false;
           result.output = buildReviewFeedback(reviewResult.review);
+          if (verification.some(e => e.status === "test_failure")) {
+            result.output += `\nConfirmed verification failure: ${JSON.stringify(verification)}`;
+          }
         }
 
         // Developer failure or review rejection
@@ -144,7 +162,7 @@ export class Orchestrator {
 
           if (!result.success) {
             WorkflowStateMachine.transition(workflow, "failed")
-            return this.buildReport(workflow);
+            return this.buildReport(workflow, { taskId: task.id, output: result.output });
           }
         }
       }
@@ -162,7 +180,7 @@ export class Orchestrator {
     return this.metrics.getSummary();
   }
 
-  private buildReport(workflow: Workflow): WorkflowResult {
+  private buildReport(workflow: Workflow, failure?: { taskId: string; output: string }): WorkflowResult {
     return {
       workflowId: workflow.id,
       status: workflow.status,
@@ -185,12 +203,14 @@ export class Orchestrator {
       ).length,
 
       metrics: this.metrics.getSummary(),
+      ...(failure ? { failure } : {}),
     };
   }
 
   private async reviewTask(
     task: Task,
     developerResult: WorkerResult<DeveloperResult>,
+    verification: VerificationEvidence[],
   ): Promise<ReviewResult> {
     const maxReviewAttempts = 2;
 
@@ -209,6 +229,7 @@ export class Orchestrator {
         const result = await this.reviewer.review({
           task,
           developerResult,
+          verification,
         });
 
         this.reviewValidator.validate(task, result.review);

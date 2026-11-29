@@ -10,4 +10,5 @@ export interface WorkflowResult {
   pendingTasks: number;
   blockedTasks: number;
   metrics: WorkflowMetrics;
+  failure?: { taskId: string; output: string };
 }
