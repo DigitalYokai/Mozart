@@ -46,8 +46,40 @@ reordering criteria in a newly created plan can assign different IDs. Review
 integrations must return `criterionId` for each evaluation, while workflow task
 criteria expose `{ id, description }`.
 
-Run `npm test` to compile and run the automated suite; `npm run build` compiles
-without running tests.
+## Development and testing
+
+Use Node.js 24.x and npm. Install the exact dependencies from the committed
+lockfile with `npm ci`.
+
+```sh
+npm ci
+npm run typecheck        # strict TypeScript checking, without emitting files
+npm run build            # compile source and tests into dist/
+npm test                 # build and run the deterministic Node.js test suite
+npm run dev              # build and run the existing example entry point
+```
+
+The example can also be started with `node dist/index.js` after building. It
+starts a real Codex workflow, requires Codex credentials and human approval,
+and can consume credits. Building, typechecking and deterministic tests do not
+start a Codex session or require Docker or Codex authentication.
+
+### Real-container integration test
+
+Install Docker, start its daemon, and make a trusted Go 1.24 image available
+locally. The test needs `/usr/local/go/bin/go` and runs with networking
+disabled. For example, after reviewing the image and digest against a trusted
+source, use the same pinned image as the example verification profile:
+
+```sh
+docker pull golang:1.24@sha256:d2d2bc1c84f7e60d7d2438a3836ae7d0c847f4888464e7ec9ba3a1339a1ee804
+export MOZART_CONTAINER_TEST_IMAGE='golang:1.24@sha256:d2d2bc1c84f7e60d7d2438a3836ae7d0c847f4888464e7ec9ba3a1339a1ee804'
+npm run test:integration
+```
+
+The command reports missing prerequisites as errors. It executes the real
+container isolation test; `npm test` runs the remaining deterministic tests.
+The verifier uses locally available images and does not pull them itself.
 
 ## Execution metrics
 
@@ -101,10 +133,10 @@ images):
 docker pull golang:1.24@sha256:d2d2bc1c84f7e60d7d2438a3836ae7d0c847f4888464e7ec9ba3a1339a1ee804
 ```
 
-With TypeScript 5.7 or newer installed, compile and run the existing example:
+Compile and run the existing example:
 
 ```sh
-tsc --outDir dist --target es2022 --module esnext --moduleResolution bundler --rewriteRelativeImportExtensions --skipLibCheck src/index.ts
+npm run build
 node dist/index.js
 ```
 

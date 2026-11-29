@@ -1,6 +1,6 @@
-import { ExecutionContext } from "./execution-context";
-import { ExecutionMetrics } from "./metrics";
-import type { Task } from "./task";
+import { ExecutionContext } from "./execution-context.js";
+import { ExecutionMetrics } from "./metrics.js";
+import type { Task } from "./task.js";
 
 export interface WorkerResult<T = unknown> {
   success: boolean;

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { performance } from "node:perf_hooks";
-import type { AuthorizedCommand, CommandRequest, CommandResult } from "../domain/verification.ts";
+import type { AuthorizedCommand, CommandRequest, CommandResult } from "../domain/verification.js";
 
 const OUTPUT_LIMIT = 64 * 1024;
 const MAX_TIMEOUT_MS = 2_147_483_647;

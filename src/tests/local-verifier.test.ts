@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LocalVerifier } from "../verifiers/local.ts";
-import type { CommandRequest } from "../domain/verification.ts";
+import { LocalVerifier } from "../verifiers/local.js";
+import type { CommandRequest } from "../domain/verification.js";
 
 const cwd = process.cwd();
 const command = (script: string, timeoutMs = 5000): CommandRequest => ({

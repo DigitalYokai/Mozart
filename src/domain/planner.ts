@@ -1,5 +1,5 @@
-import { Plan } from "./plan";
-import { ExecutionMetrics } from "./metrics.ts"
+import { Plan } from "./plan.js";
+import { ExecutionMetrics } from "./metrics.js"
 
 export interface PlanningRequest {
   objective: string;

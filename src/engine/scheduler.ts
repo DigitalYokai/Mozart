@@ -1,5 +1,5 @@
-import { Task } from "../domain/task";
-import type { Workflow } from "../domain/workflow"
+import { Task } from "../domain/task.js";
+import type { Workflow } from "../domain/workflow.js"
 
 export class Scheduler {
   getReadyTasks(workflow: Workflow): Task[] {

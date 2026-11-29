@@ -1,5 +1,5 @@
-import type { Worker, WorkerResult } from "../domain/worker";
-import type { Task } from "../domain/task";
+import type { Worker, WorkerResult } from "../domain/worker.js";
+import type { Task } from "../domain/task.js";
 
 export class MockWorker implements Worker {
   async execute(task: Task): Promise<WorkerResult> {
