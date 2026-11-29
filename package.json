@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "tsc --outDir dist --target es2022 --module esnext --moduleResolution bundler --rewriteRelativeImportExtensions --skipLibCheck --types node src/index.ts src/tests/*.test.ts",
+    "test": "npm run build && node --test dist/tests/*.test.js"
   },
   "keywords": [],
   "author": "",
@@ -15,6 +16,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11"
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
   }
 }

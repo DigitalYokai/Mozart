@@ -5,11 +5,15 @@ import type {
 
 export class ReviewValidator {
   validate(task: Task, review: ReviewerResult): void {
-    const expected = new Set(task.acceptanceCriteria);
+    const expected = new Set(task.acceptanceCriteria.map(c => c.id));
     const reviewed = new Set<string>();
 
     if (expected.size === 0) {
       throw new Error("Task has no acceptance criteria");
+    }
+
+    if (task.acceptanceCriteria.some(c => !c.id.trim())) {
+      throw new Error("Task contains empty criterion ID");
     }
 
     if (expected.size !== task.acceptanceCriteria.length) {
@@ -17,25 +21,25 @@ export class ReviewValidator {
     }
 
     for (const criterion of review.criteria) {
-      if (!expected.has(criterion.criterion)) {
+      if (!expected.has(criterion.criterionId)) {
         throw new Error(
-          `Unknown criterion: ${criterion.criterion}`
+          `Unknown criterion: ${criterion.criterionId}`
         );
       }
 
-      if (reviewed.has(criterion.criterion)) {
+      if (reviewed.has(criterion.criterionId)) {
         throw new Error(
-          `Duplicate criterion: ${criterion.criterion}`
+          `Duplicate criterion: ${criterion.criterionId}`
         );
       }
 
       if (!criterion.evidence.trim()) {
         throw new Error(
-          `Missing evidence: ${criterion.criterion}`
+          `Missing evidence: ${criterion.criterionId}`
         );
       }
 
-      reviewed.add(criterion.criterion);
+      reviewed.add(criterion.criterionId);
     }
 
     for (const criterion of expected) {

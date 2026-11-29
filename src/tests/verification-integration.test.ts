@@ -25,7 +25,7 @@ const profile = (timeoutMs = 1000, image = "trusted"): VerificationProfile => ({
   id: "go-test", image, checks: [{ id: "test", executable: command.executable, args: command.args, timeoutMs, classifier: goTestClassifier }],
 });
 const evidence = (status: VerificationEvidence["status"]): VerificationEvidence => ({ command, status, result: result() });
-const task = (): Task => ({ id: "t", objective: "implement", dependencies: [], acceptanceCriteria: ["works"], attempts: 0, maxAttempts: 2, status: "pending" });
+const task = (): Task => ({ id: "t", objective: "implement", dependencies: [], acceptanceCriteria: [{ id: "AC-1", description: "works" }], attempts: 0, maxAttempts: 2, status: "pending" });
 
 function setup(statuses: VerificationEvidence["status"][]) {
   let executions = 0;
@@ -37,7 +37,7 @@ function setup(statuses: VerificationEvidence["status"][]) {
   };
   const reviewer: Reviewer = { async review(request) {
     requests.push(request);
-    return { review: { approved: true, summary: "ok", criteria: [{ criterion: "works", satisfied: true, evidence: "inspected" }], issues: [] } };
+    return { review: { approved: true, summary: "ok", criteria: [{ criterionId: "AC-1", satisfied: true, evidence: "inspected" }], issues: [] } };
   } };
   const verifier = { async verify() { return [evidence(statuses.shift() ?? "passed")]; } };
   const orchestrator = new Orchestrator(worker, reviewer, undefined, undefined, undefined, undefined, verifier);
@@ -150,7 +150,7 @@ test("synthetic profile works with the unchanged orchestrator", async () => {
     const verifier = new ProfileVerifier(source, synthetic, "docker", async () => result());
     let received: ReviewRequest | undefined;
     const worker: Worker<DeveloperResult> = { async execute() { return { success: true, output: "done" }; } };
-    const reviewer: Reviewer = { async review(request) { received = request; return { review: { approved: true, summary: "ok", criteria: [{ criterion: "works", satisfied: true, evidence: "checked" }], issues: [] } }; } };
+    const reviewer: Reviewer = { async review(request) { received = request; return { review: { approved: true, summary: "ok", criteria: [{ criterionId: "AC-1", satisfied: true, evidence: "checked" }], issues: [] } }; } };
     const orchestrator = new Orchestrator(worker, reviewer, undefined, undefined, undefined, undefined, verifier);
     assert.equal((await orchestrator.execute(task())).success, true);
     assert.equal(received?.verification[0].profileId, "synthetic");

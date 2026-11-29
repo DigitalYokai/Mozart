@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const criterionReviewSchema = z.strictObject({
-  criterion: z.string(),
+  criterionId: z.string(),
   satisfied: z.boolean(),
   evidence: z.string(),
 });

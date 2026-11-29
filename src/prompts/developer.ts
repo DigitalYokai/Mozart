@@ -11,9 +11,12 @@ ${task.id}
 OBJECTIVE:
 ${task.objective}
 
+GLOBAL CONSTRAINTS:
+${JSON.stringify(context?.constraints ?? [], null, 2)}
+
 ACCEPTANCE CRITERIA:
 ${task.acceptanceCriteria.map(
-    (criterion, index) => `${index + 1}. ${criterion}`
+    criterion => `- ${criterion.id}: ${criterion.description}`
   ).join("\n")}
 
 ATTEMPT:
@@ -30,6 +33,7 @@ Preserve any correct implementation already present.
       : ""}
 
 INSTRUCTIONS:
+- Criterion identifiers are assigned by Mozart; do not assign or modify them.
 - Inspect the existing repository before making changes.
 - Implement only the requested task.
 - Avoid unrelated modifications.

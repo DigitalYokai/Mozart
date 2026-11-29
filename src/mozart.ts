@@ -37,9 +37,16 @@ export class Mozart {
       }
       this.orchestrator.recordPlanning(planning.metrics ?? { durationMs: performance.now() - startedAt });
 
+      if (planning.plan.outcome === "no_work") {
+        if (!planning.plan.reason.trim()) throw new Error("No-work outcome requires a reason");
+        this.orchestrator.finishMetrics();
+        return { status: "no_work", planning, metrics: this.getMetrics(), reason: planning.plan.reason };
+      }
+
       const workflow = this.factory.create(
         planning.plan,
         maxAttempts,
+        request.constraints,
       );
       const decision = await this.approval.approve(workflow);
 

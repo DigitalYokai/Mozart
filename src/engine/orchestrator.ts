@@ -28,7 +28,8 @@ export class Orchestrator {
   ) { }
 
   async execute(
-    task: Task
+    task: Task,
+    constraints: string[] = []
   ): Promise<WorkerResult<DeveloperResult>> {
     if (task.status !== "pending") {
       throw new Error(`Task ${task.id} is not pending`);
@@ -39,7 +40,7 @@ export class Orchestrator {
       output: "No attempts remaining",
     };
 
-    const context: ExecutionContext = {};
+    const context: ExecutionContext = { constraints: [...constraints] };
 
     try {
       while (task.attempts < task.maxAttempts) {
@@ -93,7 +94,8 @@ export class Orchestrator {
             reviewResult = await this.reviewTask(
               task,
               result,
-              verification
+              verification,
+              constraints
             );
           } catch (error) {
             TaskStateMachine.transition(task, "failed");
@@ -113,7 +115,7 @@ export class Orchestrator {
 
           // Reviewer rejected the implementation
           result.success = false;
-          result.output = buildReviewFeedback(reviewResult.review);
+          result.output = buildReviewFeedback(reviewResult.review, task);
           if (verification.some(e => e.status === "test_failure")) {
             result.output += `\nConfirmed verification failure: ${JSON.stringify(verification)}`;
           }
@@ -172,7 +174,7 @@ export class Orchestrator {
         }
 
         for (const task of ready) {
-          const result = await this.execute(task);
+          const result = await this.execute(task, workflow.constraints ?? []);
 
           if (!result.success) {
             WorkflowStateMachine.transition(workflow, "failed")
@@ -229,6 +231,7 @@ export class Orchestrator {
     task: Task,
     developerResult: WorkerResult<DeveloperResult>,
     verification: VerificationEvidence[],
+    constraints: string[],
   ): Promise<ReviewResult> {
     const maxReviewAttempts = 2;
 
@@ -248,6 +251,7 @@ export class Orchestrator {
       try {
         result = await this.reviewer.review({
           task,
+          constraints: [...constraints],
           developerResult,
           verification,
         });

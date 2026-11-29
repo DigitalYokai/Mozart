@@ -32,6 +32,23 @@ into independent components.
 - **Workflows** — Define the structure of execution.
 - **Metrics** — Track execution performance.
 
+## Planning outcomes
+
+The planner returns either an `executable` plan containing tasks or a `no_work`
+outcome with a reason when the objective is already satisfied. A no-work result
+skips workflow approval and execution. Executable plans are validated before
+approval and again before execution. Global request constraints are retained on
+the workflow and provided to developers and reviewers separately from each
+task's acceptance criteria. Custom planner integrations must return the new
+outcome discriminator. WorkflowFactory assigns task-local criterion IDs (`AC-1`,
+`AC-2`, etc.) by position. IDs remain fixed throughout execution and retries;
+reordering criteria in a newly created plan can assign different IDs. Review
+integrations must return `criterionId` for each evaluation, while workflow task
+criteria expose `{ id, description }`.
+
+Run `npm test` to compile and run the automated suite; `npm run build` compiles
+without running tests.
+
 ## Execution metrics
 
 `Mozart.run()` returns `metrics` for executed and rejected plans. If planning,

@@ -11,8 +11,8 @@ import type { Worker } from "../domain/worker.js";
 import type { DeveloperResult } from "../domain/developer-result.js";
 
 const usage = { inputTokens: 10, cachedInputTokens: 3, outputTokens: 4 };
-const plan = { objective: "work", tasks: [{ id: "t", objective: "work", dependencies: [], acceptanceCriteria: ["works"] }] };
-const review = { approved: true, summary: "ok", criteria: [{ criterion: "works", satisfied: true, evidence: "checked" }], issues: [] };
+const plan = { outcome: "executable" as const, objective: "work", tasks: [{ id: "t", objective: "work", dependencies: [], acceptanceCriteria: ["works"] }] };
+const review = { approved: true, summary: "ok", criteria: [{ criterionId: "AC-1", satisfied: true, evidence: "checked" }], issues: [] };
 const request = { objective: "work", constraints: [] };
 const evidence = (status: VerificationEvidence["status"], commandExecuted = true): VerificationEvidence => ({ command: { executable: "check", args: [], cwd: "/" }, status, commandExecuted });
 const planner: Planner = { async plan() { return { plan, metrics: { durationMs: 10, usage } }; } };

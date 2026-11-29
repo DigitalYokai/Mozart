@@ -9,6 +9,7 @@ export type WorkflowStatus =
 export interface Workflow {
   id: string;
   objective: string;
+  constraints?: string[];
   status: WorkflowStatus;
   tasks: Task[];
 }

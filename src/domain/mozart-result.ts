@@ -4,6 +4,12 @@ import type { WorkflowMetrics } from "./metrics.js";
 
 export type MozartResult =
   | {
+    status: "no_work";
+    planning: PlanningResult;
+    metrics: WorkflowMetrics;
+    reason: string;
+  }
+  | {
     status: "rejected";
     planning: PlanningResult;
     metrics: WorkflowMetrics;

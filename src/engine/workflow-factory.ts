@@ -11,7 +11,7 @@ export class WorkflowFactory {
     private readonly validator = new WorkflowValidator()
   ) { }
 
-  create(plan: Plan, maxAttempts = 3): Workflow {
+  create(plan: Extract<Plan, { outcome: "executable" }>, maxAttempts = 3, constraints: string[] = []): Workflow {
     if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
       throw new Error("maxAttempts must be a positive integer");
     }
@@ -20,7 +20,10 @@ export class WorkflowFactory {
       (plannedTask): Task => ({
         ...plannedTask,
         dependencies: [...plannedTask.dependencies],
-        acceptanceCriteria: [...plannedTask.acceptanceCriteria],
+        acceptanceCriteria: plannedTask.acceptanceCriteria.map((description, index) => ({
+          id: `AC-${index + 1}`,
+          description,
+        })),
         status: "pending",
         attempts: 0,
         maxAttempts,
@@ -30,6 +33,7 @@ export class WorkflowFactory {
     const workflow: Workflow = {
       id: randomUUID(),
       objective: plan.objective,
+      constraints: [...constraints],
       status: "pending",
       tasks,
     };

@@ -7,6 +7,7 @@ import type { VerificationEvidence } from "./verification.js";
 
 export interface ReviewRequest {
   task: Task;
+  constraints?: string[];
   developerResult: WorkerResult<DeveloperResult>;
   verification: VerificationEvidence[];
 }

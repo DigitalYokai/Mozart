@@ -1,9 +1,11 @@
+import type { Task } from "../domain/task.js";
 import type {
   ReviewerResult,
 } from "../domain/reviewer-result.js";
 
 export function buildReviewFeedback(
-  review: ReviewerResult
+  review: ReviewerResult,
+  task: Task
 ): string {
   const failedCriteria = review.criteria.filter(
     criterion => !criterion.satisfied
@@ -17,7 +19,7 @@ ${review.summary}
 
 UNSATISFIED ACCEPTANCE CRITERIA:
 ${failedCriteria
-      .map(c => `- ${c.criterion}\n  Evidence: ${c.evidence}`)
+      .map(c => `- ${c.criterionId}: ${task.acceptanceCriteria.find(criterion => criterion.id === c.criterionId)!.description}\n  Evidence: ${c.evidence}`)
       .join("\n") || "None"}
 
 REPORTED ISSUES:

@@ -16,6 +16,8 @@ export class ConsoleApproval implements ApprovalProvider {
 
     console.log(`Objective: ${workflow.objective}`);
 
+    console.log(`Constraints: ${(workflow.constraints ?? []).join("; ") || "None"}`);
+
     for (const task of workflow.tasks) {
       console.log(`\n[${task.id}] ${task.objective}`);
 
@@ -26,7 +28,7 @@ export class ConsoleApproval implements ApprovalProvider {
       console.log("Acceptance criteria:");
 
       for (const criterion of task.acceptanceCriteria) {
-        console.log(`  - ${criterion}`);
+        console.log(`  - ${criterion.id}: ${criterion.description}`);
       }
     }
 

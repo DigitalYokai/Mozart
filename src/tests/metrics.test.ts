@@ -8,8 +8,8 @@ import type { ReviewRequest, Reviewer } from "../domain/reviewer.js";
 import type { Task } from "../domain/task.js";
 
 const usage = { inputTokens: 10, cachedInputTokens: 3, outputTokens: 2 };
-const task = (): Task => ({ id: "t", objective: "work", dependencies: [], acceptanceCriteria: ["works"], attempts: 0, maxAttempts: 2, status: "pending" });
-const good = { approved: true, summary: "ok", criteria: [{ criterion: "works", satisfied: true, evidence: "checked" }], issues: [] };
+const task = (): Task => ({ id: "t", objective: "work", dependencies: [], acceptanceCriteria: [{ id: "AC-1", description: "works" }], attempts: 0, maxAttempts: 2, status: "pending" });
+const good = { approved: true, summary: "ok", criteria: [{ criterionId: "AC-1", satisfied: true, evidence: "checked" }], issues: [] };
 const verification = { async verify() { return [{ status: "passed" as const, command: { executable: "test", args: [], cwd: "/" }, result: { stdout: "", stderr: "", exitCode: 0, signal: null, durationMs: 1, timedOut: false, stdoutTruncated: false, stderrTruncated: false } }]; } };
 
 test("collector aggregates roles, missing usage, snapshots and reset", () => {
