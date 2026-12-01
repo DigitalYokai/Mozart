@@ -14,6 +14,8 @@ import type { Reviewer, ReviewResult } from "../domain/reviewer.js";
 import { ReviewError, ReviewExecutionError } from "../domain/review-error.js";
 import { buildReviewFeedback } from "../prompts/review-feedback.js";
 import type { Verifier, VerificationEvidence } from "../domain/verification.js";
+import type { InterventionProvider } from "../domain/intervention.js";
+import { safeDiagnostic } from "../domain/diagnostics.js";
 
 export class Orchestrator {
   constructor(
@@ -25,6 +27,7 @@ export class Orchestrator {
     private readonly reviewValidator = new ReviewValidator(),
     private readonly verifier?: Verifier,
     private readonly skipVerification = false,
+    private readonly intervention?: InterventionProvider,
 
   ) { }
 
@@ -42,6 +45,8 @@ export class Orchestrator {
     };
 
     const context: ExecutionContext = { constraints: [...constraints] };
+    let recoveries = 0;
+    let previousBlocker: NonNullable<DeveloperResult["blocker"]> | undefined;
 
     try {
       while (task.attempts < task.maxAttempts) {
@@ -69,6 +74,28 @@ export class Orchestrator {
         }
 
         this.metrics.record("developer", result.metrics ?? { durationMs: performance.now() - developerStartedAt });
+
+        if (context.intervention && result.data?.outcome !== "environmental_blocker" && !result.data?.resolutionEvidence?.trim() && previousBlocker) {
+          result = { ...result, success: false, data: { ...result.data!, success: false, outcome: "environmental_blocker", blocker: { ...previousBlocker, evidence: "Developer did not report a verification result after intervention.", limitation: "Resolution remains unverified" } } };
+        }
+        if (result.data?.outcome === "environmental_blocker" && result.data.blocker) {
+          task.attempts--;
+          TaskStateMachine.transition(task, "blocked");
+          const blocker = result.data.blocker;
+          previousBlocker = blocker;
+          const ids = new Set(blocker.commandEventIds);
+          const commandEvents = (result.commandEvents ?? []).filter(event => ids.has(event.id));
+          if (!this.intervention || recoveries >= 2) {
+            return { ...result, output: safeDiagnostic(`Environmental blocker: ${JSON.stringify(blocker)}${recoveries >= 2 ? " (recovery limit reached)" : " (operator intervention unavailable)"}`) };
+          }
+          const decision = await this.intervention.request({ taskId: task.id, blocker, commandEvents });
+          if (decision.action === "abort") return { ...result, output: safeDiagnostic(`Environmental blocker: ${JSON.stringify(blocker)} (operator aborted or unavailable)`) };
+          recoveries++;
+          context.intervention = decision.description;
+          TaskStateMachine.transition(task, "pending");
+          continue;
+        }
+        delete context.intervention;
 
         // Independent review
         if (result.success) {
@@ -130,9 +157,10 @@ export class Orchestrator {
         // Developer failure, confirmed verification failure, or review rejection
         TaskStateMachine.transition(task, "failed");
 
-        context.previousFailure = result.output;
+        context.previousFailure = result.data && !result.success && result.data.outcome !== "environmental_blocker"
+          ? `${result.output}\nStructured developer response: ${JSON.stringify(result.data)}` : result.output;
 
-        console.log(`[Mozart] Failed: ${result.output}`);
+        console.log(safeDiagnostic(`[Mozart] Failed: ${result.output}`));
 
         if (task.attempts < task.maxAttempts) {
           TaskStateMachine.transition(task, "pending");
@@ -183,7 +211,7 @@ export class Orchestrator {
           const result = await this.execute(task, workflow.constraints ?? []);
 
           if (!result.success) {
-            WorkflowStateMachine.transition(workflow, "failed")
+            WorkflowStateMachine.transition(workflow, task.status === "blocked" ? "blocked" : "failed")
             return this.buildReport(workflow, { taskId: task.id, output: result.output });
           }
         }
@@ -229,6 +257,7 @@ export class Orchestrator {
       ).length,
 
       metrics: this.metrics.getSummary(),
+      implementationRetries: workflow.tasks.reduce((total, task) => total + Math.max(0, task.attempts - 1), 0),
       ...(failure ? { failure } : {}),
     };
   }

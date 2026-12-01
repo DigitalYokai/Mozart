@@ -25,7 +25,7 @@ export class StateMachine<T extends string> {
 
 export const TaskStateMachine = new StateMachine<TaskStatus>({
   pending: ["running", "blocked"],
-  running: ["reviewing", "failed"],
+  running: ["reviewing", "failed", "blocked"],
   reviewing: ["completed", "failed"],
   failed: ["pending"],
   blocked: ["pending"],
@@ -34,8 +34,9 @@ export const TaskStateMachine = new StateMachine<TaskStatus>({
 
 export const WorkflowStateMachine = new StateMachine<WorkflowStatus>({
   pending: ["running"],
-  running: ["completed", "failed"],
+  running: ["completed", "failed", "blocked"],
   completed: [],
   failed: [],
+  blocked: [],
 })
 

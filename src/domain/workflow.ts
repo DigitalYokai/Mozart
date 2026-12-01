@@ -4,6 +4,7 @@ export type WorkflowStatus =
   | "pending"
   | "running"
   | "completed"
+  | "blocked"
   | "failed";
 
 export interface Workflow {

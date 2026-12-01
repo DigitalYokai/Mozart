@@ -9,6 +9,7 @@
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test --test-skip-pattern=\"^real container cannot write the original workspace$\" dist/tests/*.test.js",
+    "evaluate:classification": "npm run build && node dist/evaluation/run.js",
     "test:integration": "npm run build && node scripts/test-integration.mjs"
   },
   "keywords": [],

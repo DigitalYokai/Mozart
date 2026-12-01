@@ -6,6 +6,7 @@ export interface WorkerResult<T = unknown> {
   success: boolean;
   output: string;
   data?: T;
+  commandEvents?: { id: string; status: string; exitCode: number | null }[];
   metrics?: ExecutionMetrics
 }
 

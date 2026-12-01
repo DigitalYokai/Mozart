@@ -5,6 +5,7 @@ import { CodexWorker } from "../workers/codex.js";
 import { CodexReviewer } from "../reviewers/codex.js";
 import { Orchestrator } from "../engine/orchestrator.js";
 import { ConsoleApproval } from "../approvals/console.js";
+import { ConsoleIntervention } from "../approvals/intervention.js";
 import { ProfileVerifier } from "../verifiers/profile.js";
 import { resolveProfile } from "../verifiers/registry.js";
 import type { Command } from "./args.js";
@@ -17,6 +18,7 @@ import { formatMetrics, formatReport } from "./report.js";
 export function resultExitCode(result: MozartResult): number {
   if (result.status === "rejected") return 3;
   if (result.status === "executed" && result.execution.status !== "completed") {
+    if (result.execution.status === "blocked") return 4;
     const failure = result.execution.failure?.output ?? "";
     if (failure.startsWith("Verification infrastructure failure:") || failure.startsWith("Verification unavailable or inconclusive:")) return 4;
     return 1;
@@ -31,7 +33,7 @@ type RunDependencies = {
 
 function createMozart(workspace: string, profile: VerificationProfile, skipVerification: boolean): Mozart {
   const verifier = skipVerification ? undefined : new ProfileVerifier(workspace, profile);
-  const orchestrator = new Orchestrator(new CodexWorker(workspace), new CodexReviewer(workspace), undefined, undefined, undefined, undefined, verifier, skipVerification);
+  const orchestrator = new Orchestrator(new CodexWorker(workspace), new CodexReviewer(workspace), undefined, undefined, undefined, undefined, verifier, skipVerification, new ConsoleIntervention());
   return new Mozart(new CodexPlanner(workspace), orchestrator, new ConsoleApproval());
 }
 

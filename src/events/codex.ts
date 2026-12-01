@@ -12,7 +12,7 @@ export function handleCodexEvent(event: ThreadEvent): void {
 
     case "item.started":
       if (event.item.type === "command_execution") {
-        console.log(`[CODEX] Executing: ${event.item.command}`);
+        console.log(`[CODEX] Executing command (${event.item.id})`);
       }
       break;
 

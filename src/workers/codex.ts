@@ -11,10 +11,14 @@ import { ExecutionContext } from "../domain/execution-context.js";
 export class CodexWorker implements Worker<DeveloperResult> {
   private readonly codex = new Codex();
   private readonly threads = new Map<string, Thread>();
+  private readonly threadOptions;
+  private readonly commandEvents = new Map<string, { id: string; status: string; exitCode: number | null }[]>();
 
   constructor(
     private readonly workingDirectory: string
-  ) { }
+  ) {
+    this.threadOptions = { workingDirectory, sandboxMode: "workspace-write" as const, approvalPolicy: "never" as const };
+  }
 
   async execute(task: Task, context?: ExecutionContext): Promise<WorkerResult<DeveloperResult>> {
 
@@ -24,7 +28,15 @@ export class CodexWorker implements Worker<DeveloperResult> {
 
     try {
       const thread = this.getOrCreateThread(task.id);
-      const prompt = buildDeveloperPrompt(task, context);
+      const prompt = buildDeveloperPrompt(task, context, {
+        sandboxMode: this.threadOptions.sandboxMode,
+        approvalPolicy: this.threadOptions.approvalPolicy,
+        workspace: this.threadOptions.workingDirectory,
+        workspacePermissions: "workspace-write; exact effective writable roots are runtime-dependent",
+        writableDirectories: "workspace and runtime temporary directories, subject to effective policy",
+        networkAccess: "unknown: runtime configuration may restrict network",
+        otherRestrictions: "effective runtime and filesystem restrictions may be more restrictive; no approval requests are available",
+      });
       const { events } = await thread.runStreamed(prompt, {
         outputSchema: developerOutputSchema,
       });
@@ -35,6 +47,11 @@ export class CodexWorker implements Worker<DeveloperResult> {
       // MARK: LOG CODEX EVENTS
       for await (const event of events) {
         handleCodexEvent(event)
+        if (event.type === "item.completed" && event.item.type === "command_execution") {
+          const items = this.commandEvents.get(task.id) ?? [];
+          items.push({ id: event.item.id, status: event.item.status, exitCode: event.item.exit_code ?? null });
+          this.commandEvents.set(task.id, items);
+        }
 
         switch (event.type) {
           case "item.completed":
@@ -67,6 +84,7 @@ export class CodexWorker implements Worker<DeveloperResult> {
         success: response.success,
         output: response.summary,
         data: response,
+        commandEvents: [...(this.commandEvents.get(task.id) ?? [])],
         metrics: {
           durationMs: performance.now() - startedAt,
           usage,
@@ -91,11 +109,7 @@ export class CodexWorker implements Worker<DeveloperResult> {
       return existing;
     }
 
-    const thread = this.codex.startThread({
-      workingDirectory: this.workingDirectory,
-      sandboxMode: "workspace-write",
-      approvalPolicy: "never",
-    });
+    const thread = this.codex.startThread(this.threadOptions);
 
     this.threads.set(taskId, thread);
 
@@ -104,5 +118,6 @@ export class CodexWorker implements Worker<DeveloperResult> {
 
   release(taskId: string): void {
     this.threads.delete(taskId);
+    this.commandEvents.delete(taskId);
   }
 }

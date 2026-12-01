@@ -32,6 +32,8 @@ export class ConsoleApproval implements ApprovalProvider {
       }
     }
 
+    if (!stdin.isTTY || !stdout.isTTY) return { approved: false, reason: "Workflow approval requires an interactive terminal" };
+
     const readline = createInterface({
       input: stdin,
       output: stdout,

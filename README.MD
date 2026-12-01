@@ -201,6 +201,39 @@ from the beginning to the end of the run, including human approval and other
 overhead. Component durations may be supplied by integrations, so neither
 duration is derived from or expected to equal the other.
 
+### Environmental blockers
+
+The developer can report a structured environmental blocker when a required
+prerequisite cannot reasonably be satisfied with its current permissions. The
+CLI displays the developer's report separately from any matched recorded command
+event metadata. Suggested commands are untrusted and are never run by Mozart.
+The operator may describe an intervention or abort. In non-interactive sessions
+the workflow stops blocked with exit code 4. At most two interventions are
+accepted per task; the developer must report a verification result after each
+intervention, and another blocker remains blocked. Intervention does not expand
+sandbox permissions, and an operator-prepared resource must still be accessible
+to the developer. Blocked workflows cannot be resumed after process exit.
+
+Developer attempt metrics count all model invocations, including recovery turns;
+the CLI retry count excludes blocker turns. Diagnostic redaction is best effort:
+developers and operators must not include credentials in reports or commands.
+
+### Developer classification evaluation
+
+`npm run evaluate:classification -- --real-model` explicitly opts into real
+Codex calls and API usage. It runs ten synthetic, controlled fact scenarios in
+temporary workspaces, not live fault injection or a test of actual infrastructure.
+Each JSON result records expected and observed outcomes, blocker false positives
+and negatives, proposed intervention, available token usage, and retry count.
+Before any model calls, the harness creates and verifies a separate temporary
+Git repository for each scenario. Setup failures and missing valid developer
+responses stop the run as evaluation errors, not classifications; temporary
+workspaces are removed when the run exits normally or with an error.
+Intervention correctness requires manual operator assessment; model errors are
+reported separately. The scenarios have no orchestration retries, so their zero
+retry count is not a measurement of retry behavior. Deterministic mocked tests
+exercise orchestration and do not measure model classification reliability.
+
 ## Tech Stack
 
 - TypeScript
