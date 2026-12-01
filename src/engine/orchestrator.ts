@@ -24,6 +24,7 @@ export class Orchestrator {
     private readonly metrics = new MetricsCollector(),
     private readonly reviewValidator = new ReviewValidator(),
     private readonly verifier?: Verifier,
+    private readonly skipVerification = false,
 
   ) { }
 
@@ -76,14 +77,14 @@ export class Orchestrator {
           let verification: VerificationEvidence[];
           const verificationStartedAt = performance.now();
           try {
-            verification = this.verifier ? await this.verifier.verify() : [];
+            verification = !this.skipVerification && this.verifier ? await this.verifier.verify() : [];
           } catch (error) {
             this.metrics.recordVerification(performance.now() - verificationStartedAt, [], true);
             TaskStateMachine.transition(task, "failed");
             return { success: false, output: `Verification infrastructure failure: ${String(error)}` };
           }
-          if (this.verifier) this.metrics.recordVerification(performance.now() - verificationStartedAt, verification);
-          if (!verification.length || verification.some(e => !["passed", "test_failure"].includes(e.status))) {
+          if (!this.skipVerification && this.verifier) this.metrics.recordVerification(performance.now() - verificationStartedAt, verification);
+          if (!this.skipVerification && (!verification.length || verification.some(e => !["passed", "test_failure"].includes(e.status)))) {
             TaskStateMachine.transition(task, "failed");
             return { success: false, output: `Verification unavailable or inconclusive: ${JSON.stringify(verification)}` };
           }
@@ -259,6 +260,7 @@ export class Orchestrator {
           constraints: [...constraints],
           developerResult,
           verification,
+          verificationSkipped: this.skipVerification,
         });
       } catch (error) {
         this.metrics.record("reviewer", error instanceof ReviewExecutionError

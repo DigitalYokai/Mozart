@@ -19,6 +19,7 @@ Run options:
   --profile <name>     Verification profile (required)
   --workspace <path>   Project directory (default: current directory)
   --constraint <text>  Global constraint (repeatable)
+  --skip-verification   Skip independent verification (reviewer approval still required)
 `;
 
 export async function main(args: string[]): Promise<number> {

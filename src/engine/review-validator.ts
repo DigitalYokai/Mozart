@@ -58,5 +58,10 @@ export class ReviewValidator {
         "Reviewer approved despite unsatisfied criteria"
       );
     }
+
+    if (!review.approved && !review.criteria.some(c => !c.satisfied) &&
+        (!review.summary.trim() || !review.issues.some(issue => issue.trim()))) {
+      throw new Error("Rejection must identify an unmet requirement and supporting evidence");
+    }
   }
 }

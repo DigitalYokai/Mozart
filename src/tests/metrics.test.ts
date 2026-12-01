@@ -48,7 +48,7 @@ test("validation failure and execution error retries count each review once", as
 
 test("rejection and subsequent approval appear in workflow report", async () => {
   let calls = 0;
-  const reviewer: Reviewer = { async review() { calls++; return { review: { ...good, approved: calls > 1 }, metrics: { durationMs: 3, usage } }; } };
+  const reviewer: Reviewer = { async review() { calls++; return { review: calls > 1 ? good : { ...good, approved: false, criteria: [{ criterionId: "AC-1", satisfied: false, evidence: "behavior missing" }] }, metrics: { durationMs: 3, usage } }; } };
   const orchestrator = new Orchestrator({ async execute() { return { success: true, output: "done" }; } }, reviewer, undefined, undefined, undefined, undefined, verification);
   const report = await orchestrator.executeWorkflow({ id: "w", objective: "work", status: "pending", tasks: [task()] });
   assert.equal(report.status, "completed");

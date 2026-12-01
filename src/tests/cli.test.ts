@@ -19,6 +19,8 @@ function invoke(...args: string[]) { return spawnSync(process.execPath, [fileURL
 test("parses required options, default workspace and repeated constraints", () => {
   assert.deepEqual(parseCommand(["run", "--objective", "build", "--profile", "go", "--constraint", "first", "--constraint=second"]), { kind: "run", objective: "build", profile: "go", workspace: process.cwd(), constraints: ["first", "second"] });
   assert.deepEqual(parseCommand(["run", "--objective=x", "--profile=go", "--workspace=./project"]), { kind: "run", objective: "x", profile: "go", workspace: "./project", constraints: [] });
+  assert.equal((parseCommand(["run", "--objective=x", "--profile=go", "--skip-verification"]) as { skipVerification?: boolean }).skipVerification, true);
+  assert.throws(() => parseCommand(["run", "--objective=x", "--profile=go", "--skip-verification", "--skip-verification"]), UsageError);
   for (const args of [["run"], ["run", "--profile", "go"], ["run", "--objective", "x"], ["run", "--profile", "go", "--objective", " "], ["run", "--profile", "go", "--objective", "x", "--unknown"], ["run", "--profile", "go", "--objective", "x", "--constraint", ""], ["run", "--profile", "go", "--profile", "go", "--objective", "x"], ["profiles", "extra"], ["run", "--objective"], ["run", "--objective", "x", "--profile"]]) assert.throws(() => parseCommand(args), UsageError);
 });
 
@@ -115,4 +117,26 @@ test("exit codes distinguish no work, rejection and failed workflow", () => {
   assert.equal(resultExitCode({ status: "executed", execution: { status: "failed" } } as MozartResult), 1);
   assert.equal(resultExitCode({ status: "executed", execution: { status: "completed" } } as MozartResult), 0);
   assert.equal(resultExitCode({ status: "executed", execution: { status: "failed", failure: { output: "Verification unavailable or inconclusive: []" } } } as MozartResult), 4);
+});
+
+
+test("skip verification retains input validation and reports the skip", async () => {
+  const metrics = new MetricsCollector().getSummary();
+  let created = false; const messages: string[] = []; const original = console.log;
+  const dependencies = {
+    async preflight() { throw Error("Docker must not be checked"); },
+    createMozart(_workspace: string, _profile: unknown, skip: boolean) {
+      assert.equal(skip, true); created = true;
+      return { async run() { return { status: "no_work" as const, reason: "done", planning: { plan: { outcome: "no_work" as const, objective: "work", reason: "done" } }, metrics }; }, getMetrics() { return metrics; } };
+    },
+  };
+  try {
+    console.log = (...args: unknown[]) => { messages.push(args.join(" ")); };
+    await assert.rejects(runCommand({ kind: "run", workspace: "/missing-mozart-workspace", profile: "go", objective: "work", constraints: [], skipVerification: true }, dependencies), UsageError);
+    await assert.rejects(runCommand({ kind: "run", workspace: process.cwd(), profile: "unknown", objective: "work", constraints: [], skipVerification: true }, dependencies), UsageError);
+    assert.equal(created, false);
+    assert.equal(await runCommand({ kind: "run", workspace: process.cwd(), profile: "go", objective: "work", constraints: [], skipVerification: true }, dependencies), 0);
+    assert.match(messages.join("\n"), /Independent verification: skipped/);
+    assert.doesNotMatch(messages.join("\n"), /Verification:.*passed/);
+  } finally { console.log = original; }
 });

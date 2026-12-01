@@ -10,6 +10,7 @@ export interface ReviewRequest {
   constraints?: string[];
   developerResult: WorkerResult<DeveloperResult>;
   verification: VerificationEvidence[];
+  verificationSkipped?: boolean;
 }
 
 export interface ReviewResult {

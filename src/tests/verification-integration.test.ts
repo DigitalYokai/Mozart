@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Orchestrator } from "../engine/orchestrator.js";
 import { buildReviewerPrompt } from "../prompts/reviewer.js";
+import { formatReport } from "../cli/report.js";
 import { ContainerExecutor } from "../verifiers/container.js";
 import { ProfileVerifier } from "../verifiers/profile.js";
 import { goTestClassifier, goVerificationProfile } from "../verifiers/go.js";
@@ -50,7 +51,9 @@ test("successful verification is given to the reviewer and allows approval", asy
   assert.equal((await s.orchestrator.execute(t)).success, true);
   assert.equal(t.status, "completed");
   assert.equal(s.requests[0].verification[0].status, "passed");
+  assert.equal(s.requests[0].verificationSkipped, false);
   assert.match(buildReviewerPrompt(s.requests[0]), /INDEPENDENT VERIFICATION EVIDENCE/);
+  assert.match(buildReviewerPrompt(s.requests[0]), /Independent verification is enabled/);
   assert.match(buildReviewerPrompt(s.requests[0]), /\/usr\/local\/go\/bin\/go/);
   assert.equal(s.releases(), 1);
 });
@@ -343,4 +346,60 @@ func TestIsolation(t *testing.T) {
     assert.equal(await readFile(original, "utf8"), "original");
     await assert.rejects(stat(dirname(snapshot)), { code: "ENOENT" });
   } finally { await rm(source, { recursive: true, force: true }); }
+});
+
+
+test("skipped verification preserves developer and reviewer retries and supplies honest context", async () => {
+  let developers = 0; let reviews = 0; let verifies = 0;
+  const contexts: (string | undefined)[] = [];
+  const orchestrator = new Orchestrator(
+    { async execute(_task, context) { contexts.push(context?.previousFailure); developers++; return developers === 1 ? { success: false, output: "developer failed" } : { success: true, output: "checks could not run" }; } },
+    { async review(request) {
+      reviews++; assert.equal(request.verificationSkipped, true); assert.deepEqual(request.verification, []);
+      assert.match(buildReviewerPrompt(request), /Independent verification was skipped/);
+      if (reviews === 1) throw Error("transient review error");
+      return { review: { approved: true, summary: "ok", criteria: [{ criterionId: "AC-1", satisfied: true, evidence: "inspected" }], issues: [] } };
+    } },
+    undefined, undefined, undefined, undefined, { async verify() { verifies++; throw Error("must not run"); } }, true,
+  );
+  const t = task();
+  assert.equal((await orchestrator.execute(t)).success, true);
+  assert.equal(t.status, "completed"); assert.equal(developers, 2); assert.equal(reviews, 2); assert.equal(verifies, 0);
+  assert.equal(contexts[1], "developer failed");
+  assert.equal(orchestrator.getMetrics().verifier.invocations, 0);
+});
+
+test("review rejection in skipped verification mode retries the developer", async () => {
+  let developers = 0; let reviews = 0; let feedback = "";
+  const orchestrator = new Orchestrator(
+    { async execute(_task, context) { developers++; feedback = context?.previousFailure ?? ""; return { success: true, output: "done" }; } },
+    { async review() { reviews++; return { review: reviews === 1
+      ? { approved: false, summary: "missing", criteria: [{ criterionId: "AC-1", satisfied: false, evidence: "missing" }], issues: ["fix it"] }
+      : { approved: true, summary: "ok", criteria: [{ criterionId: "AC-1", satisfied: true, evidence: "inspected" }], issues: [] } }; } },
+    undefined, undefined, undefined, undefined, undefined, true,
+  );
+  assert.equal((await orchestrator.execute(task())).success, true);
+  assert.equal(developers, 2); assert.equal(reviews, 2); assert.match(feedback, /fix it/);
+});
+
+test("reviewer-only prompt preserves developer command reports and explains evidence rules", () => {
+  const prompt = buildReviewerPrompt({ task: task(), verification: [], verificationSkipped: true,
+    developerResult: { success: true, output: "npm test: 12 passed", data: { success: true, summary: "implemented", filesChanged: [], testsPassed: true, issues: [] } } });
+  for (const phrase of ["npm test: 12 passed", "implemented", "not independently verified", "absence alone is not a reason to reject", "concrete unmet", "Reconcile contradictions", "specific evidence gap"]) assert.ok(prompt.includes(phrase), phrase);
+});
+
+test("reviewer-only rejection diagnostics reach retries and final report", async () => {
+  const feedback: (string | undefined)[] = [];
+  const orchestrator = new Orchestrator(
+    { async execute(_task, context) { feedback.push(context?.previousFailure); return { success: true, output: "done" }; } },
+    { async review(request) { assert.equal(request.verificationSkipped, true); return { review: { approved: false, summary: "Required behavior missing", criteria: [{ criterionId: "AC-1", satisfied: false, evidence: "src/widget.ts does not render the graph" }], issues: ["Add the graph renderer"] } }; } },
+    undefined, undefined, undefined, undefined, undefined, true,
+  );
+  const execution = await orchestrator.executeWorkflow({ id: "w", objective: "test", status: "pending", tasks: [task()] });
+  const report = formatReport({ status: "executed", planning: {} as never, metrics: execution.metrics, execution }, true);
+  assert.equal(execution.status, "failed");
+  for (const detail of ["Required behavior missing", "AC-1: works", "src/widget.ts does not render the graph", "Add the graph renderer"]) {
+    assert.ok(feedback[1]?.includes(detail), detail);
+    assert.ok(report.includes(detail), detail);
+  }
 });

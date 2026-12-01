@@ -26,12 +26,12 @@ export function resultExitCode(result: MozartResult): number {
 
 type RunDependencies = {
   preflight: (profile: VerificationProfile) => Promise<void>;
-  createMozart: (workspace: string, profile: VerificationProfile) => Pick<Mozart, "run" | "getMetrics">;
+  createMozart: (workspace: string, profile: VerificationProfile, skipVerification: boolean) => Pick<Mozart, "run" | "getMetrics">;
 };
 
-function createMozart(workspace: string, profile: VerificationProfile): Mozart {
-  const verifier = new ProfileVerifier(workspace, profile);
-  const orchestrator = new Orchestrator(new CodexWorker(workspace), new CodexReviewer(workspace), undefined, undefined, undefined, undefined, verifier);
+function createMozart(workspace: string, profile: VerificationProfile, skipVerification: boolean): Mozart {
+  const verifier = skipVerification ? undefined : new ProfileVerifier(workspace, profile);
+  const orchestrator = new Orchestrator(new CodexWorker(workspace), new CodexReviewer(workspace), undefined, undefined, undefined, undefined, verifier, skipVerification);
   return new Mozart(new CodexPlanner(workspace), orchestrator, new ConsoleApproval());
 }
 
@@ -45,16 +45,16 @@ export async function runCommand(command: Extract<Command, { kind: "run" }>, dep
   } catch (error) {
     throw new UsageError(`Invalid workspace ${JSON.stringify(command.workspace)}: ${error instanceof Error ? error.message : String(error)}`);
   }
-  await dependencies.preflight(profile);
+  if (!command.skipVerification) await dependencies.preflight(profile);
   console.log(`Workspace: ${workspace}\nProfile: ${profile.id}\nObjective: ${command.objective}\nConstraints: ${command.constraints.length ? JSON.stringify(command.constraints) : "none"}`);
-  const mozart = dependencies.createMozart(workspace, profile);
+  const mozart = dependencies.createMozart(workspace, profile, !!command.skipVerification);
   try {
     const result = await mozart.run({ objective: command.objective, constraints: command.constraints });
-    console.log(`\n--- MOZART EXECUTION REPORT ---\n${formatReport(result)}`);
+    console.log(`\n--- MOZART EXECUTION REPORT ---\n${formatReport(result, !!command.skipVerification)}`);
     return resultExitCode(result);
   } catch (error) {
     console.error(`Mozart execution error: ${error instanceof Error ? error.message : String(error)}`);
-    console.error(`Final metrics:\n${formatMetrics(mozart.getMetrics())}`);
+    console.error(`Final metrics:\n${formatMetrics(mozart.getMetrics(), undefined, !!command.skipVerification)}`);
     return 4;
   }
 }

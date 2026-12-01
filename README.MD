@@ -211,6 +211,18 @@ duration is derived from or expected to equal the other.
 
 Under active development.
 
+### Skipping independent verification
+
+Use `--skip-verification` with `mozart run` to run without the independent
+verifier. The required profile and workspace are still validated, but Docker
+and the verification image are not required. Planning, human approval,
+developer attempts, and independent review still run, and a task completes only
+after reviewer approval. The developer should attempt relevant project checks
+and report their actual results; the reviewer evaluates the implementation,
+acceptance criteria, and available evidence. The execution report explicitly
+marks independent verification as skipped, not passed. Without the flag,
+independent verification remains required.
+
 ## Independent verification
 
 The example in `src/index.ts` verifies `/tmp/mozart-playground` with

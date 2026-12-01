@@ -37,7 +37,7 @@ INSTRUCTIONS:
 - Inspect the existing repository before making changes.
 - Implement only the requested task.
 - Avoid unrelated modifications.
-- Verify the implementation where possible.
+- Attempt relevant project checks where possible; report their actual results and any checks that could not be run.
 - Report changes, test results and unresolved issues.
 `.trim();
 }

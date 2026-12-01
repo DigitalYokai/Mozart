@@ -30,6 +30,8 @@ test("review validation enforces exact IDs, coverage, evidence and consistent ap
   const validator = new ReviewValidator(); const task = create().tasks[0];
   validator.validate(task, result());
   const rejection = result(); rejection.approved = false; rejection.criteria[0].satisfied = false; validator.validate(task, rejection);
+  const unexplained = result(); unexplained.approved = false; assert.throws(() => validator.validate(task, unexplained), /Rejection must identify/);
+  unexplained.issues = ["Objective requires graph; renderer is absent from src/app.ts"]; validator.validate(task, unexplained);
   const cases: Array<[(r: ReviewerResult) => void, RegExp]> = [
     [r => { r.criteria[0].criterionId = "First description"; }, /Unknown criterion/],
     [r => { r.criteria[0].criterionId = " AC-1"; }, /Unknown criterion/],
